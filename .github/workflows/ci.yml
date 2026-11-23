@@ -1,0 +1,180 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: 2 Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks full history
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            detect --source=/repo --verbose --redact --exit-code 1
+
+  lint:
+    name: 3 Linting
+    needs: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  format:
+    name: 4 Format check
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+
+  dockerfile-lint:
+    name: 5 Dockerfile lint
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hadolint
+        run: |
+          docker run --rm -i hadolint/hadolint:2.12.0-alpine < backend/Dockerfile
+          docker run --rm -i hadolint/hadolint:2.12.0-alpine < frontend/Dockerfile
+
+  unit-tests:
+    name: 6 Unit tests
+    needs: dockerfile-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - run: npm test
+        working-directory: backend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: backend/coverage/lcov.info
+          if-no-files-found: error
+
+  static-analysis:
+    name: 7 Static analysis
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: backend/coverage
+      - name: Require SonarCloud settings
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          test -n "$SONAR_TOKEN" || { echo "Add the SONAR_TOKEN secret. See docs/GITHUB-AND-SCANNERS.md"; exit 1; }
+          test -n "$SONAR_ORGANIZATION" || { echo "Add the SONAR_ORGANIZATION variable."; exit 1; }
+          test -n "$SONAR_PROJECT_KEY" || { echo "Add the SONAR_PROJECT_KEY variable."; exit 1; }
+      - name: SonarCloud scan
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.qualitygate.wait=true
+
+  dependency-scan:
+    name: 8 Dependency scan
+    needs: static-analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Require Snyk token
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          test -n "$SNYK_TOKEN" || { echo "Add the SNYK_TOKEN secret. See docs/GITHUB-AND-SCANNERS.md"; exit 1; }
+      - run: npm ci
+        working-directory: backend
+      - name: Snyk test
+        working-directory: backend
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          npm install -g snyk@1.1309.0
+          snyk test --severity-threshold=high
+
+  build-image:
+    name: 9 Build image
+    needs: dependency-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both images
+        run: |
+          docker build -t taskboard-backend:ci -f backend/Dockerfile backend
+          docker build -t taskboard-frontend:ci -f frontend/Dockerfile frontend
+          mkdir -p image-export
+          docker save taskboard-backend:ci taskboard-frontend:ci -o image-export/images.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images
+          path: image-export/images.tar
+          if-no-files-found: error
+
+  image-scan:
+    name: 10 Image scan
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: image-export
+      - name: Trivy
+        run: |
+          docker load -i image-export/images.tar
+          for image in taskboard-backend:ci taskboard-frontend:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:0.58.1 image \
+              --severity HIGH,CRITICAL \
+              --exit-code 1 \
+              --no-progress \
+              "$image"
+          done

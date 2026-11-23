@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820">
+  <rect width="1200" height="820" fill="#f6f4ee"/>
+  <text x="40" y="42" font-family="Segoe UI, sans-serif" font-size="22" fill="#1c2430">Taskboard  request path, delivery, and monitoring</text>
+  <text x="40" y="68" font-family="Segoe UI, sans-serif" font-size="14" fill="#5c6b7a">Two Availability Zones. Application instances stay in private subnets. GitHub never stores AWS keys.</text>
+
+  <rect x="40" y="100" width="150" height="64" rx="8" fill="#ffffff" stroke="#0f6e56"/>
+  <text x="115" y="128" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">User</text>
+  <text x="115" y="148" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">browser</text>
+
+  <rect x="250" y="92" width="250" height="80" rx="8" fill="#ffffff" stroke="#0f6e56"/>
+  <text x="375" y="122" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">Application Load Balancer</text>
+  <text x="375" y="144" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">public subnets, both zones</text>
+  <text x="375" y="160" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">/ ’ :8080    /api/* ’ :3000</text>
+
+  <rect x="560" y="92" width="280" height="170" rx="8" fill="#ffffff" stroke="#1c2430"/>
+  <text x="700" y="116" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">Auto Scaling group</text>
+  <text x="700" y="136" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">private subnets, min 2, both zones</text>
+  <rect x="580" y="152" width="110" height="44" rx="6" fill="#f6f4ee" stroke="#0f6e56"/>
+  <text x="635" y="178" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#1c2430">frontend</text>
+  <rect x="710" y="152" width="110" height="44" rx="6" fill="#f6f4ee" stroke="#0f6e56"/>
+  <text x="765" y="178" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#1c2430">backend</text>
+  <text x="700" y="224" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">Docker Compose on each instance</text>
+  <text x="700" y="242" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">no SSH  SSM Session Manager</text>
+
+  <rect x="900" y="110" width="250" height="70" rx="8" fill="#ffffff" stroke="#0f6e56"/>
+  <text x="1025" y="140" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">RDS PostgreSQL</text>
+  <text x="1025" y="160" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">private subnets, TLS checked</text>
+
+  <rect x="40" y="320" width="520" height="150" rx="8" fill="#ffffff" stroke="#9b2c2c"/>
+  <text x="60" y="348" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">GitHub Actions</text>
+  <text x="60" y="372" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Stages 210 on every push and pull request</text>
+  <text x="60" y="394" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Stages 1112 only after a green CI run on main</text>
+  <text x="60" y="416" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">OIDC into the deploy role. Smoke test, then roll back</text>
+  <text x="60" y="438" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">the previous image tag if the load balancer check fails.</text>
+
+  <rect x="600" y="320" width="250" height="110" rx="8" fill="#ffffff" stroke="#1c2430"/>
+  <text x="620" y="350" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">Amazon ECR</text>
+  <text x="620" y="374" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">taskboard-frontend</text>
+  <text x="620" y="396" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">taskboard-backend</text>
+  <text x="620" y="418" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">immutable sha- and v tags</text>
+
+  <rect x="880" y="320" width="270" height="110" rx="8" fill="#ffffff" stroke="#1c2430"/>
+  <text x="900" y="350" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">Config and secrets</text>
+  <text x="900" y="374" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">SSM /taskboard/*/image-tag</text>
+  <text x="900" y="396" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Secrets Manager taskboard/db</text>
+  <text x="900" y="418" font-family="Segoe UI, sans-serif" font-size="12" fill="#5c6b7a">read by the instance role only</text>
+
+  <rect x="40" y="520" width="520" height="120" rx="8" fill="#ffffff" stroke="#1c2430"/>
+  <text x="60" y="550" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">Three IAM roles</text>
+  <text x="60" y="574" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">taskboard-github-ci  read ECR only</text>
+  <text x="60" y="596" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">taskboard-github-deploy  push and refresh main only</text>
+  <text x="60" y="618" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">taskboard-ec2  pull images, read secret and tags</text>
+
+  <rect x="600" y="520" width="550" height="120" rx="8" fill="#ffffff" stroke="#0f6e56"/>
+  <text x="620" y="550" font-family="Segoe UI, sans-serif" font-size="15" fill="#1c2430">CloudWatch and SNS</text>
+  <text x="620" y="574" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Logs for both containers. Dashboard: rate, errors, latency, CPU, memory.</text>
+  <text x="620" y="596" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Alarm on unhealthy targets. Alarm on target 5xx.</text>
+  <text x="620" y="618" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">Both alarms email the group through Amazon SNS.</text>
+
+  <text x="40" y="690" font-family="Segoe UI, sans-serif" font-size="14" fill="#1c2430">Local path: browser ’ frontend nginx :8080 ’ backend :3000 ’ Postgres container.</text>
+  <text x="40" y="714" font-family="Segoe UI, sans-serif" font-size="14" fill="#1c2430">Cloud path: browser ’ ALB ’ instance :8080 or :3000 ’ RDS. NAT is egress only.</text>
+  <text x="40" y="760" font-family="Segoe UI, sans-serif" font-size="13" fill="#5c6b7a">VPC 10.0.0.0/16 · public 10.0.1.0/24 and 10.0.2.0/24 · private 10.0.11.0/24 and 10.0.12.0/24</text>
+</svg>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Taskboard</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="mast">
+        <p class="eyebrow">DevOps project</p>
+        <h1>Taskboard</h1>
+        <p class="lede">A small shared list. Add a task, mark it done, or remove it.</p>
+        <p class="version">Running <span id="version">�</span></p>
+      </header>
+
+      <form id="create-form" class="composer">
+        <label for="title">New task</label>
+        <div class="row">
+          <input
+            id="title"
+            name="title"
+            maxlength="200"
+            required
+            placeholder="What needs doing?"
+          />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+
+      <p id="message" class="message" role="status"></p>
+      <ul id="tasks" class="tasks"></ul>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

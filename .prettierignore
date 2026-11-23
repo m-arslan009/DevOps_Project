@@ -1,0 +1,12 @@
+node_modules
+coverage
+backend/certs
+package-lock.json
+backend/package-lock.json
+*.pem
+docs
+README.md
+SECURITY.md
+.github
+docs/pipeline.png
+docs/architecture.svg

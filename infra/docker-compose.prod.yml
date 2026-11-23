@@ -1,0 +1,56 @@
+# Production stack on each EC2 instance.
+# infra/user-data.sh embeds the same service definitions. If you change one, change the other.
+name: taskboard
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: '3000'
+      DB_SSL: 'true'
+    ports:
+      - '3000:3000'
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:?set AWS_REGION}
+        awslogs-group: /taskboard/backend
+        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
+        awslogs-create-group: 'true'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          'fetch("http://127.0.0.1:3000/ready").then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - '8080:8080'
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:?set AWS_REGION}
+        awslogs-group: /taskboard/frontend
+        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
+        awslogs-create-group: 'true'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '-', 'http://127.0.0.1:8080/health']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s

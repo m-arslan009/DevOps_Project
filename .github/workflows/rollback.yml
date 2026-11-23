@@ -1,0 +1,49 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Existing ECR tag, sha-<40 hex> or v1.2.3
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  rollback:
+    name: Roll back to image tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require AWS settings
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          ASG_NAME: ${{ vars.ASG_NAME }}
+        run: |
+          test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
+          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Set repository variable AWS_DEPLOY_ROLE_ARN"; exit 1; }
+          test -n "$ASG_NAME" || { echo "Set repository variable ASG_NAME"; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: taskboard-rollback
+
+      - name: Roll back
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ASG_NAME: ${{ vars.ASG_NAME }}
+          REQUESTED_TAG: ${{ inputs.image_tag }}
+        run: ./scripts/rollback.sh "$REQUESTED_TAG"
+
+      - name: Smoke test
+        if: ${{ vars.ALB_URL != '' }}
+        env:
+          SMOKE_RETRIES: "10"
+        run: ./scripts/smoke-test.sh "${{ vars.ALB_URL }}"

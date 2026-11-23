@@ -1,0 +1,131 @@
+name: CD
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: false
+
+jobs:
+  push-image:
+    name: 11 Push image
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+
+      - name: Require AWS settings
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
+          test -n "$AWS_ACCOUNT_ID" || { echo "Set repository variable AWS_ACCOUNT_ID"; exit 1; }
+          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Set repository variable AWS_DEPLOY_ROLE_ARN"; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: taskboard-deploy
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Image tags
+        id: meta
+        env:
+          COMMIT_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+        run: |
+          version="$(node -p "require('./backend/package.json').version")"
+          echo "image_tag=sha-${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_tag=v${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          COMMIT_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          push_repo() {
+            local name="$1"
+            local dockerfile="$2"
+            local context="$3"
+            local sha_ref="${registry}/${name}:${IMAGE_TAG}"
+            local ver_ref="${registry}/${name}:${VERSION_TAG}"
+            docker build -f "$dockerfile" \
+              --build-arg "GIT_SHA=${COMMIT_SHA}" \
+              --build-arg "APP_VERSION=${VERSION_TAG}" \
+              -t "$sha_ref" -t "$ver_ref" "$context"
+            docker push "$sha_ref"
+            if aws ecr describe-images --region "$AWS_REGION" \
+              --repository-name "$name" --image-ids "imageTag=${VERSION_TAG}" >/dev/null 2>&1; then
+              echo "Tag ${VERSION_TAG} already exists on ${name}; immutability keeps the original."
+            else
+              docker push "$ver_ref"
+            fi
+          }
+          push_repo taskboard-backend backend/Dockerfile backend
+          push_repo taskboard-frontend frontend/Dockerfile frontend
+
+  rolling-deploy:
+    name: 12 Rolling deploy
+    needs: push-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: taskboard-deploy
+
+      - name: Store tag and refresh instances
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          IMAGE_TAG: ${{ needs.push-image.outputs.image_tag }}
+          ASG_NAME: ${{ vars.ASG_NAME }}
+        run: ./scripts/deploy.sh
+
+      - name: Smoke test
+        id: smoke
+        if: ${{ vars.ALB_URL != '' }}
+        env:
+          SMOKE_RETRIES: "10"
+        run: ./scripts/smoke-test.sh "${{ vars.ALB_URL }}"
+
+      - name: Roll back after a failed smoke test
+        if: ${{ failure() && vars.ALB_URL != '' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ASG_NAME: ${{ vars.ASG_NAME }}
+        run: ./scripts/rollback.sh
+
+      - name: Fail the pipeline after rollback
+        if: ${{ failure() && vars.ALB_URL != '' }}
+        run: |
+          echo "Smoke test failed. The previous image tag was restored."
+          exit 1

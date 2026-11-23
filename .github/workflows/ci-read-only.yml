@@ -1,0 +1,36 @@
+name: CI read-only AWS check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  describe-registry:
+    name: CI role can read ECR and cannot deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the CI role
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_CI_ROLE_ARN: ${{ vars.AWS_CI_ROLE_ARN }}
+        run: |
+          test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
+          test -n "$AWS_CI_ROLE_ARN" || { echo "Set repository variable AWS_CI_ROLE_ARN"; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: taskboard-ci-read
+
+      - name: Describe repositories
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          aws sts get-caller-identity
+          aws ecr describe-repositories --region "$AWS_REGION" \
+            --repository-names taskboard-backend taskboard-frontend
+          echo "This role is read-only. It is not used to push images or refresh instances."
