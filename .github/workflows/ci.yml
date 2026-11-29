@@ -76,7 +76,7 @@ jobs:
         working-directory: backend
       - run: npm test
         working-directory: backend
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: backend/coverage/lcov.info
@@ -152,7 +152,7 @@ jobs:
           docker build -t taskboard-frontend:ci -f frontend/Dockerfile frontend
           mkdir -p image-export
           docker save taskboard-backend:ci taskboard-frontend:ci -o image-export/images.tar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: images
           path: image-export/images.tar
