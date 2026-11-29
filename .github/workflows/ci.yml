@@ -104,7 +104,7 @@ jobs:
           test -n "$SONAR_ORGANIZATION" || { echo "Add the SONAR_ORGANIZATION variable."; exit 1; }
           test -n "$SONAR_PROJECT_KEY" || { echo "Add the SONAR_PROJECT_KEY variable."; exit 1; }
       - name: SonarCloud scan
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
