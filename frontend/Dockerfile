@@ -1,6 +1,15 @@
-FROM alpine:3.22.8
+FROM alpine:3.22.8 AS assets
 
-RUN apk add --no-cache nginx=1.28.3-r9 \
+WORKDIR /site
+COPY index.html styles.css app.js ./
+RUN test -s index.html && test -s styles.css && test -s app.js
+
+FROM alpine:3.22.8 AS runtime
+
+RUN apk add --no-cache \
+      libcrypto3=3.5.9-r2 \
+      libssl3=3.5.9-r2 \
+      nginx=1.28.3-r10 \
     && mkdir -p \
       /tmp/client_temp \
       /tmp/proxy_temp \
@@ -21,7 +30,7 @@ RUN apk add --no-cache nginx=1.28.3-r9 \
       /var/lib/nginx
 
 COPY nginx.conf /etc/nginx/nginx.conf
-COPY index.html styles.css app.js /usr/share/nginx/html/
+COPY --from=assets /site/ /usr/share/nginx/html/
 
 USER nginx
 EXPOSE 8080

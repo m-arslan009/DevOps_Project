@@ -4,6 +4,7 @@
 # and the database secret, then starts the same compose file as
 # infra/docker-compose.prod.yml.
 set -euo pipefail
+umask 077
 exec > >(tee /var/log/taskboard-bootstrap.log | logger -t taskboard) 2>&1
 echo "Taskboard bootstrap started"
 
@@ -44,12 +45,17 @@ region, account, back_tag, front_tag, instance_id = sys.argv[1:]
 secret = json.load(open("/opt/taskboard/db.json", encoding="utf-8"))
 username = secret.get("username") or secret["user"]
 database = secret.get("dbname") or secret.get("database") or "taskboard"
-env = "\n".join(
+project_env = "\n".join(
     [
         f"AWS_REGION={region}",
         f"LOG_STREAM={instance_id}",
         f"BACKEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-backend:{back_tag}",
         f"FRONTEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-frontend:{front_tag}",
+        "",
+    ]
+)
+backend_env = "\n".join(
+    [
         f"DB_HOST={secret['host']}",
         f"DB_PORT={secret.get('port', 5432)}",
         f"DB_USER={username}",
@@ -61,10 +67,12 @@ env = "\n".join(
     ]
 )
 with open("/opt/taskboard/.env", "w", encoding="utf-8") as handle:
-    handle.write(env)
+    handle.write(project_env)
+with open("/opt/taskboard/backend.env", "w", encoding="utf-8") as handle:
+    handle.write(backend_env)
 PY
 rm -f /opt/taskboard/db.json
-chmod 600 /opt/taskboard/.env
+chmod 600 /opt/taskboard/.env /opt/taskboard/backend.env
 
 cat > /opt/taskboard/compose.yaml <<'EOF'
 name: taskboard
@@ -74,7 +82,8 @@ services:
     image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
     restart: unless-stopped
     env_file:
-      - .env
+      - path: ./backend.env
+        format: raw
     environment:
       PORT: "3000"
       DB_SSL: "true"

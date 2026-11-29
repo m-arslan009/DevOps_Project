@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 .env
+/infra/backend.env
 backups/
 *.log
 .DS_Store

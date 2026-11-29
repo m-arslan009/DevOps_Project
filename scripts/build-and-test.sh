@@ -5,7 +5,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-if ! grep -q '^POSTGRES_PASSWORD=.' .env 2>/dev/null; then
+if [[ -z "${POSTGRES_PASSWORD:-}" && ! -e .env ]]; then
   if ! command -v openssl >/dev/null 2>&1; then
     echo "Create .env from .env.example and set POSTGRES_PASSWORD." >&2
     exit 1
@@ -19,6 +19,8 @@ POSTGRES_PASSWORD=${password}
 EOF
   echo "Wrote a local database password to .env"
 fi
+
+docker compose config --quiet
 
 npm ci
 npm run lint

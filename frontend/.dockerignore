@@ -1,3 +1,5 @@
-Dockerfile
-.dockerignore
-*.md
+*
+!index.html
+!styles.css
+!app.js
+!nginx.conf

@@ -15,7 +15,7 @@ require_ok() {
   local pattern="$2"
   local body
   body="$(curl -fsS --retry 3 --retry-delay 2 --retry-all-errors "$url")"
-  if ! printf '%s' "$body" | grep -q "$pattern"; then
+  if [[ "$body" != *"$pattern"* ]]; then
     echo "Unexpected response from ${url}: ${body}" >&2
     return 1
   fi
@@ -31,11 +31,11 @@ run_once() {
   local title created id
   title="smoke-$(date +%s)"
   echo "Creating task ${title}"
-  created="$(curl -fsS --retry 3 --retry-delay 2 --retry-all-errors \
+  created="$(curl -fsS \
     -X POST "${base}/api/tasks" \
     -H 'content-type: application/json' \
     --data "{\"title\":\"${title}\"}")"
-  if ! printf '%s' "$created" | grep -q "$title"; then
+  if [[ "$created" != *"$title"* ]]; then
     echo "Create task failed: ${created}" >&2
     return 1
   fi
