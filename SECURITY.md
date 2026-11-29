@@ -1,6 +1,6 @@
 # Security policy
 
-Taskboard keeps security checks in the pipeline. A failed security stage blocks the merge. Scanners are not turned off, and their thresholds are not lowered to make a pipeline green.
+Taskboard requires nine CI checks for a pull request. Repository administrators enforce them through the `main` ruleset described in [GitHub, SonarCloud, and Snyk](docs/GITHUB-AND-SCANNERS.md).
 
 ## Reporting a problem
 
@@ -12,10 +12,14 @@ Tell the group maintainers. Do not open a public issue that includes a live pass
 | --- | --- | --- |
 | Secret scanning | Gitleaks, full git history | Any secret finding |
 | Static analysis | SonarCloud | The quality gate fails |
-| Dependency scanning | Snyk, plus Dependabot updates | High or critical vulnerability |
+| Dependency scanning | Snyk, plus Dependabot updates | High or critical vulnerability in either npm dependency tree, including development dependencies |
 | Image scanning | Trivy | High or critical vulnerability in either image |
 
 ESLint, Prettier, Hadolint, and Jest are required quality stages. They are not a substitute for the security stages.
+
+CI grants read-only repository access to jobs that check out code. SonarCloud and Snyk credentials are scoped to their own steps. The authenticated stages require trusted repository branches. Fork pull requests run without secrets and fail at **7 Static analysis** if the preceding stages pass. A maintainer can review the proposed changes before bringing them onto a branch in the shared repository.
+
+CI uploads only the Jest LCOV report and the two application image archives with their checksums. Trivy verifies the checksums and scans the archives without loading or running the application images. The build artifact can contain images from an unsuccessful CI run. A future release workflow must require a successful CI run for the exact protected-`main` commit before using its image artifact.
 
 ## Secrets
 

@@ -13,16 +13,19 @@ Use one shared GitHub repository for the group. The examples below use `UmerNase
 5. Do not add a README, .gitignore, or license. This folder already has them.
 6. Create the repository.
 
-## 2. Push this folder
+## 2. Connect this checkout
 
 In PowerShell, from `project\taskboard`:
 
 ```powershell
 git remote add origin https://github.com/UmerNaseer1525/taskboard.git
-git push -u origin main
+git fetch origin
+git log --oneline --left-right origin/main...main
 ```
 
 If Git asks you to sign in, use GitHub's browser login. Do not create a personal access token and paste it into a file.
+
+Use the established shared repository if it exists. A new repository needs an approved initial default branch before a pull request can target it. Coordinate the bootstrap with the repository administrator and confirm that CD is manual-only.
 
 Every group member clones this repository and commits from their own GitHub account. Marks depend on that history. Do not share one login.
 
@@ -45,6 +48,7 @@ Branch model:
 2. If this is the first time, create an organization for the GitHub account that owns the repo. The organization key is shown on the organization page. It is often the GitHub username in lowercase.
 3. Click **Analyze new project** and select `taskboard`. Import it.
 4. Open the project. Copy the project key. It looks like `UmerNaseer1525_taskboard`.
+   In the project, open **Administration → Analysis Method** and turn off **Automatic Analysis** to use the CI-supplied coverage report. Confirm the plan supports both branch and pull-request analysis and that the default branch has a baseline before validating PR analysis.
 5. In SonarCloud, go to **My Account ? Security** and generate a token. Name it `taskboard-github`. Copy it once. It is a secret.
 6. In the GitHub repo, open **Settings ? Secrets and variables ? Actions**.
 7. On **Secrets**, add:
@@ -60,19 +64,21 @@ The quality gate stays on the default Sonar way gate. Do not weaken it. The work
 
 1. Open [https://app.snyk.io](https://app.snyk.io) and sign up with GitHub.
 2. Import the `taskboard` project if Snyk offers it. Importing turns on Snyk's own pull-request checks. The pipeline still runs `snyk test` itself.
-3. Open your account settings and create an **Auth Token**.
+3. Obtain a Snyk API token or personal access token with access to test projects in the intended Snyk organization. Use a dedicated CI account where available and confirm that its preferred organization and plan support CLI tests.
 4. In GitHub **Settings ? Secrets and variables ? Actions ? Secrets**, add:
    - Name: `SNYK_TOKEN`
    - Value: that token
 
-Job **8 Dependency scan** runs `snyk test --severity-threshold=high` in `backend`. High and critical findings fail the job. Medium and low findings do not fail it; Dependabot still opens update pull requests for them.
+Job **8 Dependency scan** runs `snyk test --file=package-lock.json --dev --severity-threshold=high --ignore-policy` in the repository root and in `backend`. High and critical findings fail the job. Dependabot handles version updates on its separate schedule.
 
-Dependabot is already configured in `.github/dependabot.yml`. After the first push, **Settings ? Advanced Security ? Dependabot** should show it enabled. On a public repo this is on by default. If a Dependabot pull request appears, review it and merge it through the same checks.
+Dependabot is configured in `.github/dependabot.yml` for the two npm projects, Actions, and both Dockerfiles. If Dependabot is enabled, add the same two token names under **Settings → Secrets and variables → Dependabot** using appropriately scoped tokens. Dependabot-triggered runs receive these secrets from the Dependabot store. Review dependency updates through the same required checks.
+
+In **Settings → Actions → General**, keep fork secrets and fork write tokens disabled wherever those settings are offered. Fork pull requests fail at **7 Static analysis** if they reach it. A maintainer can review the proposed changes and bring them onto a branch in the shared repository before opening a new PR for authenticated CI. Review workflow and package changes before putting external contributions on a trusted branch.
 
 ## 6. Confirm CI on a pull request
 
-1. Create a branch, for example `feature/readme-typo`.
-2. Change one word in the README, commit, and push the branch.
+1. Confirm the intended remote, review staged and unstaged changes, and create `feature/phase-2-ci` from the agreed base.
+2. Stage the approved paths explicitly, inspect `git diff --cached`, commit, and push the feature branch after approval.
 3. Open a pull request into `main`.
 4. Wait until these checks are listed, in this order, each as its own job:
 
@@ -88,46 +94,37 @@ Dependabot is already configured in `.github/dependabot.yml`. After the first pu
 
 5. If SonarCloud or Snyk fails, open the job log. Fix the code or the dependency. Do not delete the job and do not add `continue-on-error`.
 
-The **CD** workflow does not run on this pull request. It runs after a green CI push to `main`, and it will fail until AWS is set up. That is expected. Do not add the CD jobs to branch protection.
+Check the feature-branch push and PR runs. Confirm SonarCloud imports the LCOV report and passes the quality gate, Snyk completes both scans, and Trivy checks and scans both archives. CI uploads `images-<commit>-<attempt>` with `backend.tar`, `frontend.tar`, and `SHA256SUMS`. The Trivy job downloads the artifact by the build job's artifact ID, including on partial retries. The image tags use the checked-out SHA, which is the test merge SHA for a PR.
+
+CD is manual-only during Phase 2. Keep this validation to the feature branch and PR.
+
+Trivy fetches the vulnerability database once into a runner-local cache, with fallback registries for download errors. If every source fails, the job stops and reports the database error. Both image scans use the same cache and keep the HIGH and CRITICAL threshold.
 
 ## 7. Protect main
 
 1. **Settings ? Rules ? Rulesets ? New ruleset ? New branch ruleset**. On an older screen this is **Settings ? Branches ? Add branch protection rule**.
-2. Name it `protect-main`.
-3. Target branch: `main`.
+2. Name it `protect-main` and set **Enforcement status** to **Active**.
+3. Target `main` and leave the bypass list empty.
 4. Turn on:
    - Restrict deletions
    - Block force pushes
    - Require a pull request before merging
    - Required approvals: **1**
-   - Require review from someone other than the last pusher, if that box exists
+   - Dismiss stale approvals when new commits are pushed
    - Require status checks to pass
-5. Search for and add each of the nine check names from section 6. Add them only after they have run at least once. GitHub will not offer a check it has never seen.
+   - Require branches to be up to date before merging
+5. After the jobs have reported, add all nine check names from section 6 and select **GitHub Actions** as the expected source where offered. In a classic protection rule, also enable **Do not allow bypassing the above settings**.
 6. Do not add **11 Push image** or **12 Rolling deploy**. Those run after the merge.
 7. Save the ruleset.
 
-Ask a teammate to approve your pull request, then merge it. `main` should now refuse a direct push.
+Review the ruleset and PR merge box with a teammate. Confirm that the PR requires a review and passing status checks.
 
 ## 8. Show a security check blocking a pull request
 
-Do this on a throwaway branch. Do not merge it.
-
-1. Branch from `main`: `feature/leak-demo`.
-2. Add a file `leak-demo.txt`. Start from the AWS documentation's example key, which scanners already ignore, and change the last letter from `E` to `X`:
-
-   ```
-   aws_access_key_id=AKIAIOSFODNN7EXAMPLE
-   ```
-
-   After that one-letter change the line is still not a real account, and Gitleaks reports it. Do not use a key from your own AWS account.
-
-3. Commit and push only that branch. Open a pull request.
-4. Job **2 Secret scanning** fails and the merge box stays blocked. Screenshot the failed job and the blocked pull request.
-5. Close the pull request without merging.
-6. Delete the branch on GitHub: **Branches ? feature/leak-demo ? delete**.
-
-Gitleaks on `main` reads `main` history. A commit that never landed on `main` does not stay in that history. Do not merge the demo, and do not put a real key in it.
+1. Use an approved disposable repository with this CI workflow and the same required checks. Keep the fixture out of the shared repository because Gitleaks scans all fetched refs.
+2. On a demo branch, add a text file with an `api_key` assignment whose quoted value is fresh random hex generated for this fixture alone. Confirm the exact Gitleaks invocation detects it in a scratch repository with redaction enabled.
+3. Push the demo branch and open a PR into the protected branch of the disposable repository. Capture **2 Secret scanning** failing, the later jobs being skipped, and the merge box showing a required check failure. Close the PR without merging.
 
 ## 9. What is left
 
-Follow `docs/AWS-STEP-BY-STEP.md`. After images can be pushed, merging to `main` builds them, pushes `sha-<commit>` and `v<version>` to ECR, refreshes the Auto Scaling group, smoke-tests the load balancer, and rolls back if that test fails.
+The existing CD workflow rebuilds images. The later CD phase must download the exact artifact scanned by the successful CI push for the protected branch's commit. From that CI run, select the `images-<commit>-<attempt>` artifact for the triggering SHA with the highest build attempt at or below the successful run attempt. A retry of failed jobs can reuse an earlier build attempt. Verify the checksums and load the archives before tagging them for the registry. Coordinate CD separately before merging the CI change to `main`.
