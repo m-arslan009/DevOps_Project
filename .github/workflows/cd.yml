@@ -1,10 +1,8 @@
 name: CD
 
 on:
+  # Keep deployment manual while hosted CI is being verified.
   workflow_dispatch:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
 
 permissions:
   id-token: write
