@@ -1,0 +1,301 @@
+{
+  "Parameters": {
+    "RuntimeStage": {
+      "Type": "String",
+      "AllowedValues": ["inactive", "prepared", "active"],
+      "Default": "inactive"
+    },
+    "NatAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+    },
+    "CertificateArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Optional issued regional ACM certificate. Use only demo data with the HTTP-only ALB URL."
+    }
+  },
+  "Conditions": {
+    "HasRuntime": {
+      "Fn::Not": [{ "Fn::Equals": [{ "Ref": "RuntimeStage" }, "inactive"] }]
+    },
+    "HasFleet": { "Fn::Equals": [{ "Ref": "RuntimeStage" }, "active"] },
+    "HasTls": {
+      "Fn::And": [
+        { "Condition": "HasRuntime" },
+        { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "CertificateArn" }, ""] }] }
+      ]
+    }
+  },
+  "Resources": {
+    "NatHost": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Forward HTTPS from the two private application subnets.",
+          "must": [
+            "Single public NAT host without SSH, standard CPU credits and encrypted storage."
+          ]
+        }
+      },
+      "Properties": {
+        "ImageId": { "Ref": "NatAmi" },
+        "InstanceType": "t4g.micro",
+        "SourceDestCheck": false,
+        "CreditSpecification": { "CPUCredits": "standard" },
+        "MetadataOptions": { "HttpTokens": "required", "HttpPutResponseHopLimit": 1 },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "SubnetId": { "Ref": "PublicA" },
+            "AssociatePublicIpAddress": true,
+            "GroupSet": [{ "Ref": "NatSecurityGroup" }]
+          }
+        ],
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "Encrypted": true,
+              "VolumeType": "gp3",
+              "VolumeSize": 8,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "Tags": [{ "Key": "Project", "Value": "TaskBoard" }]
+      }
+    },
+    "PrivateNatRouteA": {
+      "Type": "AWS::EC2::Route",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Provide the first application subnet with HTTPS egress.",
+          "must": ["Database route tables stay isolated."]
+        }
+      },
+      "Properties": {
+        "RouteTableId": { "Ref": "AppRouteTableA" },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "InstanceId": { "Ref": "NatHost" }
+      }
+    },
+    "PrivateNatRouteB": {
+      "Type": "AWS::EC2::Route",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Provide the second application subnet with HTTPS egress.",
+          "must": ["Database route tables stay isolated."]
+        }
+      },
+      "Properties": {
+        "RouteTableId": { "Ref": "AppRouteTableB" },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "InstanceId": { "Ref": "NatHost" }
+      }
+    },
+    "DbSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Generate credentials for the database dedicated to TaskBoard.",
+          "must": ["Keep the password out of GitHub, CloudFormation outputs and logs."]
+        }
+      },
+      "Properties": {
+        "Name": "taskboard/db",
+        "GenerateSecretString": {
+          "SecretStringTemplate": "{\"username\":\"taskboard_owner\"}",
+          "GenerateStringKey": "password",
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        }
+      }
+    },
+    "Database": {
+      "Type": "AWS::RDS::DBInstance",
+      "Condition": "HasRuntime",
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Share persistent PostgreSQL data between both application hosts.",
+          "must": ["Encrypted, private and reachable only from application hosts."]
+        }
+      },
+      "Properties": {
+        "Engine": "postgres",
+        "EngineVersion": "17.11",
+        "AutoMinorVersionUpgrade": true,
+        "DBInstanceClass": "db.t3.micro",
+        "DBName": "taskboard",
+        "DBSubnetGroupName": { "Ref": "DbSubnetGroup" },
+        "VPCSecurityGroups": [{ "Ref": "DbSecurityGroup" }],
+        "AllocatedStorage": "20",
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "PubliclyAccessible": false,
+        "MultiAZ": false,
+        "BackupRetentionPeriod": 1,
+        "MasterUsername": {
+          "Fn::Sub": "{{resolve:secretsmanager:${DbSecret}:SecretString:username}}"
+        },
+        "MasterUserPassword": {
+          "Fn::Sub": "{{resolve:secretsmanager:${DbSecret}:SecretString:password}}"
+        },
+        "Tags": [{ "Key": "Project", "Value": "TaskBoard" }]
+      }
+    },
+    "DbSecretAttachment": {
+      "Type": "AWS::SecretsManager::SecretTargetAttachment",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Give the app bootstrap the database endpoint in its existing secret.",
+          "must": ["Attach only the TaskBoard database."]
+        }
+      },
+      "Properties": {
+        "SecretId": { "Ref": "DbSecret" },
+        "TargetId": { "Ref": "Database" },
+        "TargetType": "AWS::RDS::DBInstance"
+      }
+    },
+    "PublicAlb": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Provide the grading endpoint in both public subnets.",
+          "must": ["Forward only to the pre-existing TaskBoard target groups."]
+        }
+      },
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "Scheme": "internet-facing",
+        "Type": "application",
+        "Subnets": [{ "Ref": "PublicA" }, { "Ref": "PublicB" }],
+        "SecurityGroups": [{ "Ref": "AlbSecurityGroup" }],
+        "Tags": [{ "Key": "Project", "Value": "TaskBoard" }]
+      }
+    },
+    "HttpListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Serve the frontend or redirect to TLS.",
+          "must": []
+        }
+      },
+      "Properties": {
+        "LoadBalancerArn": { "Ref": "PublicAlb" },
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": {
+          "Fn::If": [
+            "HasTls",
+            [
+              {
+                "Type": "redirect",
+                "RedirectConfig": {
+                  "Protocol": "HTTPS",
+                  "Port": "443",
+                  "StatusCode": "HTTP_301"
+                }
+              }
+            ],
+            [{ "Type": "forward", "TargetGroupArn": { "Ref": "FrontendTargetGroup" } }]
+          ]
+        }
+      }
+    },
+    "HttpsListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Condition": "HasTls",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Terminate TLS with the supplied regional certificate.",
+          "must": []
+        }
+      },
+      "Properties": {
+        "LoadBalancerArn": { "Ref": "PublicAlb" },
+        "Port": 443,
+        "Protocol": "HTTPS",
+        "SslPolicy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+        "Certificates": [{ "CertificateArn": { "Ref": "CertificateArn" } }],
+        "DefaultActions": [
+          { "Type": "forward", "TargetGroupArn": { "Ref": "FrontendTargetGroup" } }
+        ]
+      }
+    },
+    "TlsIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Condition": "HasTls",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Allow public HTTPS to the internet-facing load balancer.",
+          "must": ["Keep this rule limited to TCP 443 on the load balancer."]
+        }
+      },
+      "Properties": {
+        "GroupId": { "Ref": "AlbSecurityGroup" },
+        "IpProtocol": "tcp",
+        "FromPort": 443,
+        "ToPort": 443,
+        "CidrIp": "0.0.0.0/0"
+      }
+    },
+    "ApiRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Condition": "HasRuntime",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Route API requests to the backend on the serving listener.",
+          "must": []
+        }
+      },
+      "Properties": {
+        "ListenerArn": {
+          "Fn::If": ["HasTls", { "Ref": "HttpsListener" }, { "Ref": "HttpListener" }]
+        },
+        "Priority": 10,
+        "Conditions": [{ "Field": "path-pattern", "Values": ["/api", "/api/*"] }],
+        "Actions": [
+          { "Type": "forward", "TargetGroupArn": { "Ref": "BackendTargetGroup" } }
+        ]
+      }
+    },
+    "CpuTargetTracking": {
+      "Type": "AWS::AutoScaling::ScalingPolicy",
+      "Condition": "HasFleet",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Scale the fleet for the assignment within its capacity limit.",
+          "must": ["Maintain a minimum of two private application hosts."]
+        }
+      },
+      "Properties": {
+        "AutoScalingGroupName": { "Ref": "StagedAsg" },
+        "PolicyType": "TargetTrackingScaling",
+        "TargetTrackingConfiguration": {
+          "PredefinedMetricSpecification": {
+            "PredefinedMetricType": "ASGAverageCPUUtilization"
+          },
+          "TargetValue": 45
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "LoadBalancerDnsName": {
+      "Condition": "HasRuntime",
+      "Value": { "Fn::GetAtt": ["PublicAlb", "DNSName"] }
+    }
+  }
+}
