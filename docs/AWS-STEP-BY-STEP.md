@@ -1,5 +1,7 @@
 # AWS step by step
 
+> For the current staged Sydney deployment, use [Phase 4 runtime and release](AWS-PHASE4.md). This document describes the earlier setup.
+
 This is the part that has to be done in your own AWS account. The repo already contains the application, the pipeline, the IAM policies, the launch script, and the rollback scripts. Follow the sections in order. Each name below is the name to type into AWS. Changing a name means the scripts will not find the resource.
 
 Region for every step: **US East (N. Virginia) / us-east-1**. Check the region menu in the top right before you create anything. A resource created in the wrong region is invisible to the pipeline.
@@ -22,7 +24,7 @@ The picture is `docs/architecture.svg`.
 | RDS `db.t3.micro`, single AZ, 20 GB | about $0.018 per hour | Yes, for a new account, 750 hours per month |
 | Public IPv4 addresses | about $0.005 per hour each | No |
 
-A full month left on is on the order of $60–$90, mostly the NAT gateway and the load balancer. Do the grading screenshots in one sitting if you can. Do not delete the stack until the instructor has graded it. Do delete it the day grades are posted. Section 20 is the teardown.
+A full month left on is on the order of $60ï¿½$90, mostly the NAT gateway and the load balancer. Do the grading screenshots in one sitting if you can. Do not delete the stack until the instructor has graded it. Do delete it the day grades are posted. Section 20 is the teardown.
 
 ## 0. Safety rules
 

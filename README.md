@@ -47,11 +47,11 @@ That script creates `.env` if the password is empty, lints, tests, builds, boots
 
 ## Pipeline
 
-Stages 2ù10 run on every push and every pull request, as separate jobs, and each must pass before `main` can change. Stages 11ù12 run only after CI succeeds on `main`.
+Stages 1 through 10 run on pushes and pull requests. Stage 1 gates all nine protected main checks. Stages 11 and 12 run after CI succeeds on main.
 
 | Stage | Job | What it does |
 | --- | --- | --- |
-| 1 | ù | Feature branch and pull request |
+| 1 | 1 Commit and process validation | Check commit and change set |
 | 2 | 2 Secret scanning | Gitleaks over the full history |
 | 3 | 3 Linting | ESLint |
 | 4 | 4 Format check | Prettier |
@@ -61,12 +61,12 @@ Stages 2ù10 run on every push and every pull request, as separate jobs, and each
 | 8 | 8 Dependency scan | Snyk, high and critical. Dependabot opens updates |
 | 9 | 9 Build image | Multi-stage backend image and nginx frontend image |
 | 10 | 10 Image scan | Trivy, high and critical |
-| 11 | 11 Push image | ECR tags `sha-<commit>` and `v<version>`, via OIDC |
-| 12 | 12 Rolling deploy | SSM tag, Auto Scaling instance refresh, smoke test |
+| 11 | 11 Push image | ECR tags `sha-<commit>` and `v<version>-ci.g<commit>`, via OIDC |
+| 12 | 12 Rolling deploy | SSM release digests, Auto Scaling instance refresh, smoke test |
 
-If the smoke test fails, job 12 writes the previous tag back and refreshes again. **Actions ? Rollback** does the same thing for a tag you type in.
+Job 12 restores the last verified release after a rollout failure. GitHub Actions also supports manual rollback to a retained, verified release tag.
 
-Connect GitHub, SonarCloud, and Snyk with [`docs/GITHUB-AND-SCANNERS.md`](docs/GITHUB-AND-SCANNERS.md). Build the AWS account with [`docs/AWS-STEP-BY-STEP.md`](docs/AWS-STEP-BY-STEP.md). That guide is the deploy-from-scratch and the teardown procedure. Do the budget step before you create the NAT gateway.
+Configure scanners with [GitHub and scanners](docs/GITHUB-AND-SCANNERS.md). Follow [Phase 4 runtime and release](docs/AWS-PHASE4.md) for AWS activation, verification, rollback and teardown.
 
 ## Branching
 
@@ -78,7 +78,7 @@ Every member commits, opens a pull request, or reviews one. Do not share a GitHu
 
 | Name | CIDR | Zone | Who lives here |
 | --- | --- | --- | --- |
-| `taskboard-vpc` | `10.0.0.0/16` | ù | The whole stack |
+| `taskboard-vpc` | `10.0.0.0/16` | ÔøΩ | The whole stack |
 | `taskboard-public-a` | `10.0.1.0/24` | `us-east-1a` | Load balancer subnet, NAT gateway |
 | `taskboard-public-b` | `10.0.2.0/24` | `us-east-1b` | Load balancer subnet |
 | `taskboard-private-a` | `10.0.11.0/24` | `us-east-1a` | Instances and RDS |

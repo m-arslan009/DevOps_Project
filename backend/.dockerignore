@@ -1,7 +1,7 @@
-node_modules
-coverage
-tests
-npm-debug.log
-Dockerfile
-.dockerignore
-*.md
+*
+!package.json
+!package-lock.json
+!src/
+!certs/
+certs/*
+!certs/rds-global-bundle.pem

@@ -4,46 +4,43 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: Existing ECR tag, sha-<40 hex> or v1.2.3
+        description: Verified ECR SHA or semantic version tag
         required: true
         type: string
 
-permissions:
-  id-token: write
-  contents: read
+permissions: {}
 
 jobs:
   rollback:
     name: Roll back to image tag
+    if: github.ref == 'refs/heads/main' && vars.RUNTIME_ENABLED == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 65
+    concurrency:
+      group: taskboard-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Require AWS settings
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          ASG_NAME: ${{ vars.ASG_NAME }}
-        run: |
-          test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
-          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Set repository variable AWS_DEPLOY_ROLE_ARN"; exit 1; }
-          test -n "$ASG_NAME" || { echo "Set repository variable ASG_NAME"; exit 1; }
-
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: taskboard-rollback
-
-      - name: Roll back
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: rollback-${{ github.run_id }}
+          role-duration-seconds: 3600
+      - name: Roll back and smoke test
         env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
+          RUNTIME_ENABLED: ${{ vars.RUNTIME_ENABLED }}
           ASG_NAME: ${{ vars.ASG_NAME }}
+          ALB_URL: ${{ vars.ALB_URL }}
+          BACKEND_REPO: ${{ vars.BACKEND_REPO }}
+          FRONTEND_REPO: ${{ vars.FRONTEND_REPO }}
           REQUESTED_TAG: ${{ inputs.image_tag }}
-        run: ./scripts/rollback.sh "$REQUESTED_TAG"
-
-      - name: Smoke test
-        if: ${{ vars.ALB_URL != '' }}
-        env:
-          SMOKE_RETRIES: "10"
-        run: ./scripts/smoke-test.sh "${{ vars.ALB_URL }}"
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/rollback.sh "$REQUESTED_TAG"

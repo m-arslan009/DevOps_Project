@@ -1,5 +1,5 @@
 # Production stack on each EC2 instance.
-# infra/user-data.sh embeds the same service definitions. If you change one, change the other.
+# The runtime template renderer embeds this file during launch.
 name: taskboard
 
 services:
@@ -7,7 +7,8 @@ services:
     image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
     restart: unless-stopped
     env_file:
-      - .env
+      - path: ./backend.env
+        format: raw
     environment:
       PORT: '3000'
       DB_SSL: 'true'
@@ -19,7 +20,6 @@ services:
         awslogs-region: ${AWS_REGION:?set AWS_REGION}
         awslogs-group: /taskboard/backend
         awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
-        awslogs-create-group: 'true'
     healthcheck:
       test:
         [
@@ -47,7 +47,6 @@ services:
         awslogs-region: ${AWS_REGION:?set AWS_REGION}
         awslogs-group: /taskboard/frontend
         awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
-        awslogs-create-group: 'true'
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '-', 'http://127.0.0.1:8080/health']
       interval: 15s

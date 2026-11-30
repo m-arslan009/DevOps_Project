@@ -9,7 +9,9 @@ mkdir -p backups
 stamp="$(date +%Y%m%d-%H%M%S)"
 output="backups/taskboard-${stamp}.sql"
 
-docker compose exec -T db pg_dump -U taskboard --no-owner --no-privileges taskboard >"$output"
+docker compose exec -T db sh -c '
+  exec pg_dump -U "$POSTGRES_USER" --no-owner --no-privileges "$POSTGRES_DB"
+' >"$output"
 
 if [[ ! -s "$output" ]]; then
   echo "Backup file is empty: ${output}" >&2

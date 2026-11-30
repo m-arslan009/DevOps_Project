@@ -7,43 +7,75 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+
+env:
+  HADOLINT_IMAGE: hadolint/hadolint:v2.14.0-alpine@sha256:7aba693c1442eb31c0b015c129697cb3b6cb7da589d85c7562f9deb435a6657c
 
 jobs:
-  secret-scan:
-    name: 2 Secret scanning
+  process:
+    name: 1 Commit and process validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the commit and change set
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git diff --check "$BASE_SHA" "$GITHUB_SHA"
+          else
+            git show --format= --check "$GITHUB_SHA"
+          fi
+          test -n "$(git log -1 --format=%s)"
+
+  secret-scan:
+    name: 2 Secret scanning
+    needs: process
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Gitleaks full history
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
-            detect --source=/repo --verbose --redact --exit-code 1
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --log-opts='--all HEAD' --redact=100 --exit-code 1
 
   lint:
     name: 3 Linting
     needs: secret-scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run lint
+      - run: npm run lint -- --max-warnings=0
 
   format:
     name: 4 Format check
     needs: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -55,19 +87,29 @@ jobs:
     needs: format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Hadolint
         run: |
-          docker run --rm -i hadolint/hadolint:2.12.0-alpine < backend/Dockerfile
-          docker run --rm -i hadolint/hadolint:2.12.0-alpine < frontend/Dockerfile
+          status=0
+          for service in backend frontend; do
+            echo "Checking $service/Dockerfile"
+            docker run --rm --network none -i "$HADOLINT_IMAGE" < "$service/Dockerfile" || status=1
+          done
+          exit "$status"
 
   unit-tests:
     name: 6 Unit tests
     needs: dockerfile-lint
     runs-on: ubuntu-latest
+    outputs:
+      coverage-id: ${{ steps.coverage.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -76,9 +118,14 @@ jobs:
         working-directory: backend
       - run: npm test
         working-directory: backend
-      - uses: actions/upload-artifact@v4
+      - name: Make LCOV paths relative to the repository root
+        run: |
+          sed -i 's|^SF:src/|SF:backend/src/|' backend/coverage/lcov.info
+          grep -q '^SF:backend/src/' backend/coverage/lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: coverage
         with:
-          name: coverage
+          name: coverage-${{ github.run_attempt }}
           path: backend/coverage/lcov.info
           if-no-files-found: error
 
@@ -87,12 +134,22 @@ jobs:
     needs: unit-tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Require a trusted branch for authenticated scans
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::Authenticated scans require a maintainer-reviewed branch in this repository. This fork pull request cannot pass required CI.'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - name: Require the coverage artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.unit-tests.outputs.coverage-id }}
+        run: test -n "$ARTIFACT_ID"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage
+          artifact-ids: ${{ needs.unit-tests.outputs.coverage-id }}
           path: backend/coverage
       - name: Require SonarCloud settings
         env:
@@ -101,10 +158,11 @@ jobs:
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
         run: |
           test -n "$SONAR_TOKEN" || { echo "Add the SONAR_TOKEN secret. See docs/GITHUB-AND-SCANNERS.md"; exit 1; }
-          test -n "$SONAR_ORGANIZATION" || { echo "Add the SONAR_ORGANIZATION variable."; exit 1; }
-          test -n "$SONAR_PROJECT_KEY" || { echo "Add the SONAR_PROJECT_KEY variable."; exit 1; }
+          [[ "$SONAR_ORGANIZATION" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo "Set a valid SONAR_ORGANIZATION variable."; exit 1; }
+          [[ "$SONAR_PROJECT_KEY" =~ ^[a-zA-Z0-9_.:-]+$ ]] || { echo "Set a valid SONAR_PROJECT_KEY variable."; exit 1; }
+          test -s backend/coverage/lcov.info
       - name: SonarCloud scan
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
@@ -119,62 +177,118 @@ jobs:
     needs: static-analysis
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
+          package-manager-cache: false
       - name: Require Snyk token
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
           test -n "$SNYK_TOKEN" || { echo "Add the SNYK_TOKEN secret. See docs/GITHUB-AND-SCANNERS.md"; exit 1; }
-      - run: npm ci
-        working-directory: backend
-      - name: Snyk test
-        working-directory: backend
+      - name: Install pinned Snyk CLI
+        run: npm install --global snyk@1.1308.4
+      - name: Scan both npm lockfiles with Snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
-          npm install -g snyk@1.1309.0
-          snyk test --severity-threshold=high
+          status=0
+          for project in . backend; do
+            echo "Scanning $project/package-lock.json"
+            ( cd "$project" && snyk test --file=package-lock.json --dev --severity-threshold=high --ignore-policy ) || status=1
+          done
+          exit "$status"
 
   build-image:
     name: 9 Build image
     needs: dependency-scan
     runs-on: ubuntu-latest
+    outputs:
+      images-id: ${{ steps.images.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build both images
         run: |
-          docker build -t taskboard-backend:ci -f backend/Dockerfile backend
-          docker build -t taskboard-frontend:ci -f frontend/Dockerfile frontend
           mkdir -p image-export
-          docker save taskboard-backend:ci taskboard-frontend:ci -o image-export/images.tar
-      - uses: actions/upload-artifact@v4
+          version="$(node -p 'require("./backend/package.json").version')"
+          for service in backend frontend; do
+            image="taskboard-${service}:sha-${GITHUB_SHA}"
+            docker build --file "$service/Dockerfile" --tag "$image" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --build-arg "GIT_SHA=$GITHUB_SHA" --build-arg "APP_VERSION=v$version" "$service"
+            docker save --output "image-export/$service.tar" "$image"
+          done
+          ( cd image-export && sha256sum backend.tar frontend.tar > SHA256SUMS )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: images
         with:
-          name: images
-          path: image-export/images.tar
+          name: images-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            image-export/backend.tar
+            image-export/frontend.tar
+            image-export/SHA256SUMS
           if-no-files-found: error
+          retention-days: 14
 
   image-scan:
     name: 10 Image scan
     needs: build-image
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: {}
+    env:
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Require the image artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.build-image.outputs.images-id }}
+        run: test -n "$ARTIFACT_ID"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: images
+          artifact-ids: ${{ needs.build-image.outputs.images-id }}
           path: image-export
-      - name: Trivy
+      - name: Verify image archive checksums
+        working-directory: image-export
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Download the Trivy vulnerability database
         run: |
-          docker load -i image-export/images.tar
-          for image in taskboard-backend:ci taskboard-frontend:ci; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              aquasec/trivy:0.58.1 image \
-              --severity HIGH,CRITICAL \
-              --exit-code 1 \
-              --no-progress \
-              "$image"
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          for registry in ghcr.io/aquasecurity/trivy-db:2 mirror.gcr.io/aquasec/trivy-db:2 docker.io/aquasec/trivy-db:2; do
+            echo "Fetching the vulnerability database from $registry"
+            if docker run --rm --mount "type=bind,source=$RUNNER_TEMP/trivy-cache,target=/cache" \
+              "$TRIVY_IMAGE" image --cache-dir /cache --download-db-only \
+              --db-repository "$registry" --timeout 4m --no-progress; then
+              exit 0
+            fi
           done
+          echo '::error::Trivy could not download the vulnerability database from any configured registry.'
+          exit 1
+      - name: Trivy
+        working-directory: image-export
+        run: |
+          status=0
+          for service in backend frontend; do
+            echo "Scanning $service image for $GITHUB_SHA"
+            docker run --rm --mount "type=bind,source=$PWD,target=/images,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/trivy-cache,target=/cache" \
+              "$TRIVY_IMAGE" \
+              image --cache-dir /cache --input "/images/$service.tar" --severity HIGH,CRITICAL --exit-code 1 \
+              --no-progress || status=1
+          done
+          exit "$status"
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build-image, image-scan]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/cd.yml
+    with:
+      images-id: ${{ needs.build-image.outputs.images-id }}

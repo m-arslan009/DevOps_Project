@@ -1,0 +1,1516 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "TaskBoard Sydney foundation with empty registries, scoped IAM and a zero-capacity application fleet.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@3"
+    },
+    "com.aws.cloudformation.Context": {
+      "arch": "Two public, two private application and two isolated DB subnets. External GitHub OIDC provider.",
+      "must": [
+        "AWS Free plan and zero personal expenditure.",
+        "No active EC2, NAT, ALB, database, secrets or paid monitoring in this stack."
+      ],
+      "ref": ["../docs/AWS-PHASE3-FOUNDATION.md"]
+    }
+  },
+  "Parameters": {
+    "ZoneA": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "Default": "ap-southeast-2a"
+    },
+    "ZoneB": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "Default": "ap-southeast-2b"
+    },
+    "AppAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-vpc"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Dedicated network for the two-AZ assignment topology.",
+          "must": ["Keep app and database tiers private."]
+        }
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-igw"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Public routing for the future ALB and NAT instance.",
+          "must": []
+        }
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "InternetGateway"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach only the dedicated project gateway.",
+          "must": []
+        }
+      }
+    },
+    "PublicA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneA"
+        },
+        "CidrBlock": "10.0.1.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-public-a"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Public tier placement in availability zone A.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "PublicB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneB"
+        },
+        "CidrBlock": "10.0.2.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-public-b"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Public tier placement in availability zone B.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "AppA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneA"
+        },
+        "CidrBlock": "10.0.11.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-app-a"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "App tier placement in availability zone A.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "AppB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneB"
+        },
+        "CidrBlock": "10.0.12.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-app-b"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "App tier placement in availability zone B.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "DbA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneA"
+        },
+        "CidrBlock": "10.0.21.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-db-a"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Db tier placement in availability zone A.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "DbB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "ZoneB"
+        },
+        "CidrBlock": "10.0.22.0/24",
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-db-b"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Db tier placement in availability zone B.",
+          "must": ["No automatic public IP."]
+        }
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-PublicRouteTable"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Route isolation for the selected tier.",
+          "must": []
+        }
+      }
+    },
+    "PublicARouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicA"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "PublicBRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicB"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "AppRouteTableA": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-AppRouteTableA"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Private application route table. Add approved NAT route before runtime.",
+          "must": []
+        }
+      }
+    },
+    "AppARouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "AppA"
+        },
+        "RouteTableId": {
+          "Ref": "AppRouteTableA"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "AppRouteTableB": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-AppRouteTableB"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Private application route table. Add approved NAT route before runtime.",
+          "must": []
+        }
+      }
+    },
+    "AppBRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "AppB"
+        },
+        "RouteTableId": {
+          "Ref": "AppRouteTableB"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "DbRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-DbRouteTable"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Route isolation for the selected tier.",
+          "must": ["No default internet route."]
+        }
+      }
+    },
+    "DbARouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "DbA"
+        },
+        "RouteTableId": {
+          "Ref": "DbRouteTable"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "DbBRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "DbB"
+        },
+        "RouteTableId": {
+          "Ref": "DbRouteTable"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Explicit tier route association.",
+          "must": []
+        }
+      }
+    },
+    "PublicDefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "InternetGateway"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Public edge only.",
+          "must": []
+        }
+      },
+      "DependsOn": "GatewayAttachment"
+    },
+    "S3GatewayEndpoint": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "VpcEndpointType": "Gateway",
+        "ServiceName": {
+          "Fn::Sub": "com.amazonaws.${AWS::Region}.s3"
+        },
+        "RouteTableIds": [
+          {
+            "Ref": "AppRouteTableA"
+          },
+          {
+            "Ref": "AppRouteTableB"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::*/*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "true"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "No-hourly-charge private delivery of ECR S3 layers and regional packages.",
+          "must": [
+            "Read-only over TLS. Endpoint policy does not grant underlying S3 access."
+          ]
+        }
+      }
+    },
+    "AlbSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "TaskBoard ALB web ingress and app target egress",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-AlbSecurityGroup"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ],
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 8080,
+            "ToPort": 8080,
+            "CidrIp": "10.0.11.0/24"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 8080,
+            "ToPort": 8080,
+            "CidrIp": "10.0.12.0/24"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3000,
+            "ToPort": 3000,
+            "CidrIp": "10.0.11.0/24"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3000,
+            "ToPort": 3000,
+            "CidrIp": "10.0.12.0/24"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Allow web listener and restrict target forwarding.",
+          "must": ["No public app ports."]
+        }
+      }
+    },
+    "AppSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "TaskBoard apps accept traffic only from their load balancer",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-AppSecurityGroup"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ],
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 8080,
+            "ToPort": 8080,
+            "SourceSecurityGroupId": {
+              "Ref": "AlbSecurityGroup"
+            }
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3000,
+            "ToPort": 3000,
+            "SourceSecurityGroupId": {
+              "Ref": "AlbSecurityGroup"
+            }
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "CidrIp": "10.0.21.0/24"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "CidrIp": "10.0.22.0/24"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Outbound HTTPS for AWS and bootstrap. Local DB connection on PostgreSQL.",
+          "must": ["No SSH."]
+        }
+      }
+    },
+    "DbSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "TaskBoard PostgreSQL from app hosts only",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-DbSecurityGroup"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ],
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "SourceSecurityGroupId": {
+              "Ref": "AppSecurityGroup"
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Restrict the DB writer to the app role's network boundary.",
+          "must": ["Keep in isolated DB subnets with no default route."]
+        }
+      }
+    },
+    "NatSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "TaskBoard NAT receives private HTTPS egress only",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-NatSecurityGroup"
+            }
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ],
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "10.0.11.0/24"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "10.0.12.0/24"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Scope forwarding for the future approved NAT instance.",
+          "must": ["No public ingress or SSH."]
+        }
+      }
+    },
+    "DbSubnetGroup": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": {
+        "DBSubnetGroupDescription": "TaskBoard isolated database subnets spanning two AZs",
+        "SubnetIds": [
+          {
+            "Ref": "DbA"
+          },
+          {
+            "Ref": "DbB"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-db-subnet-group"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Prepare shared private RDS placement without creating a database.",
+          "must": []
+        }
+      }
+    },
+    "BackendRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "taskboard-backend",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": true
+        },
+        "EncryptionConfiguration": {
+          "EncryptionType": "AES256"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-backend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Empty private registry for CI-approved image digests.",
+          "must": [
+            "Retain release tags used by rollback.",
+            "Publishing must use security-scanned artifacts."
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "FrontendRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "taskboard-frontend",
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": true
+        },
+        "EncryptionConfiguration": {
+          "EncryptionType": "AES256"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-frontend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Empty private registry for CI-approved image digests.",
+          "must": [
+            "Retain release tags used by rollback.",
+            "Publishing must use security-scanned artifacts."
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "BackendLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/taskboard/backend",
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "/taskboard/backend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Pre-create empty scoped group with bounded retention.",
+          "must": []
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "FrontendLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/taskboard/frontend",
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "/taskboard/frontend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Pre-create empty scoped group with bounded retention.",
+          "must": []
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ImagePublishingRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "taskboard-github-publish",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009/DevOps_Project:ref:refs/heads/main"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "taskboard-github-publish-permissions",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecr:GetAuthorizationToken",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchCheckLayerAvailability",
+                    "ecr:BatchGetImage",
+                    "ecr:GetDownloadUrlForLayer",
+                    "ecr:DescribeImages",
+                    "ecr:DescribeRepositories",
+                    "ecr:InitiateLayerUpload",
+                    "ecr:UploadLayerPart",
+                    "ecr:CompleteLayerUpload",
+                    "ecr:PutImage"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": ["BackendRepository", "Arn"]
+                    },
+                    {
+                      "Fn::GetAtt": ["FrontendRepository", "Arn"]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-github-publish"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "ECR write access for the protected repository main ref only.",
+          "must": ["No static access keys."]
+        }
+      }
+    },
+    "DeploymentRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "taskboard-github-deploy",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009/DevOps_Project:ref:refs/heads/main"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "taskboard-github-deploy-permissions",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": ["ecr:DescribeImages"],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": ["BackendRepository", "Arn"]
+                    },
+                    {
+                      "Fn::GetAtt": ["FrontendRepository", "Arn"]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": ["ssm:GetParameter", "ssm:PutParameter"],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/backend/image-tag"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/frontend/image-tag"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/backend/previous-tag"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/frontend/previous-tag"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "autoscaling:DescribeAutoScalingGroups",
+                    "autoscaling:DescribeInstanceRefreshes"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "autoscaling:StartInstanceRefresh",
+                    "autoscaling:CancelInstanceRefresh",
+                    "autoscaling:RollbackInstanceRefresh"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/taskboard-asg"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-github-deploy"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Separate rolling deployment role for the protected main ref. Capacity changes remain with the infrastructure operator.",
+          "must": ["No static access keys."]
+        }
+      }
+    },
+    "Ec2Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "taskboard-ec2",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "taskboard-ec2-permissions",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecr:GetAuthorizationToken",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchCheckLayerAvailability",
+                    "ecr:BatchGetImage",
+                    "ecr:GetDownloadUrlForLayer"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": ["BackendRepository", "Arn"]
+                    },
+                    {
+                      "Fn::GetAtt": ["FrontendRepository", "Arn"]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "ssm:GetParameter",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/backend/image-tag"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/taskboard/frontend/image-tag"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:taskboard/db-??????"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:DescribeLogStreams",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/taskboard/backend"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/taskboard/backend:*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/taskboard/frontend"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/taskboard/frontend:*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:PutMetricData",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "cloudwatch:namespace": "CWAgent"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "ec2:DescribeTags",
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-ec2"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Runtime ECR pulls, AWS Systems Manager, app credential read and telemetry only.",
+          "must": ["No static access keys."]
+        }
+      }
+    },
+    "Ec2Profile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "InstanceProfileName": "taskboard-ec2",
+        "Roles": [
+          {
+            "Ref": "Ec2Role"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach the scoped runtime role to app EC2.",
+          "must": []
+        }
+      }
+    },
+    "LaunchTemplate": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateName": "taskboard-app",
+        "LaunchTemplateData": {
+          "ImageId": {
+            "Ref": "AppAmi"
+          },
+          "InstanceType": "t3.micro",
+          "CreditSpecification": {
+            "CpuCredits": "standard"
+          },
+          "IamInstanceProfile": {
+            "Name": {
+              "Ref": "Ec2Profile"
+            }
+          },
+          "MetadataOptions": {
+            "HttpEndpoint": "enabled",
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1
+          },
+          "NetworkInterfaces": [
+            {
+              "DeviceIndex": 0,
+              "AssociatePublicIpAddress": false,
+              "Groups": [
+                {
+                  "Ref": "AppSecurityGroup"
+                }
+              ]
+            }
+          ],
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeSize": 20,
+                "VolumeType": "gp3",
+                "Encrypted": true,
+                "DeleteOnTermination": true
+              }
+            }
+          ],
+          "TagSpecifications": [
+            {
+              "ResourceType": "instance",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "taskboard-app"
+                },
+                {
+                  "Key": "Project",
+                  "Value": "TaskBoard"
+                }
+              ]
+            },
+            {
+              "ResourceType": "volume",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "taskboard-app-root"
+                },
+                {
+                  "Key": "Project",
+                  "Value": "TaskBoard"
+                }
+              ]
+            }
+          ],
+          "UserData": {
+            "Fn::Base64": "#!/bin/bash\n# Launch-template user data. Paste this whole file into the template.\n# Line endings must be LF. The script installs Docker, reads the image tag\n# and the database secret, then starts the same compose file as\n# infra/docker-compose.prod.yml.\nset -euo pipefail\numask 077\nexec > >(tee /var/log/taskboard-bootstrap.log | logger -t taskboard) 2>&1\necho \"Taskboard bootstrap started\"\n\ndnf install -y docker python3 amazon-cloudwatch-agent\nsystemctl enable --now docker\nmkdir -p /usr/libexec/docker/cli-plugins\ncurl -fsSL -o /usr/libexec/docker/cli-plugins/docker-compose \\\n  https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64\nchmod 0755 /usr/libexec/docker/cli-plugins/docker-compose\n\ntoken=\"$(curl -fsS -X PUT \"http://169.254.169.254/latest/api/token\" \\\n  -H \"X-aws-ec2-metadata-token-ttl-seconds: 21600\")\"\nregion=\"$(curl -fsS -H \"X-aws-ec2-metadata-token: ${token}\" \\\n  http://169.254.169.254/latest/meta-data/placement/region)\"\ninstance_id=\"$(curl -fsS -H \"X-aws-ec2-metadata-token: ${token}\" \\\n  http://169.254.169.254/latest/meta-data/instance-id)\"\naccount=\"$(aws sts get-caller-identity --query Account --output text)\"\n\naws ecr get-login-password --region \"$region\" \\\n  | docker login --username AWS --password-stdin \"${account}.dkr.ecr.${region}.amazonaws.com\"\n\nback_tag=\"$(aws ssm get-parameter --region \"$region\" \\\n  --name /taskboard/backend/image-tag --query Parameter.Value --output text)\"\nfront_tag=\"$(aws ssm get-parameter --region \"$region\" \\\n  --name /taskboard/frontend/image-tag --query Parameter.Value --output text)\"\n\nmkdir -p /opt/taskboard\nchmod 700 /opt/taskboard\naws secretsmanager get-secret-value --region \"$region\" --secret-id taskboard/db \\\n  --query SecretString --output text > /opt/taskboard/db.json\nchmod 600 /opt/taskboard/db.json\n\npython3 - \"$region\" \"$account\" \"$back_tag\" \"$front_tag\" \"$instance_id\" <<'PY'\nimport json\nimport sys\n\nregion, account, back_tag, front_tag, instance_id = sys.argv[1:]\nsecret = json.load(open(\"/opt/taskboard/db.json\", encoding=\"utf-8\"))\nusername = secret.get(\"username\") or secret[\"user\"]\ndatabase = secret.get(\"dbname\") or secret.get(\"database\") or \"taskboard\"\nproject_env = \"\\n\".join(\n    [\n        f\"AWS_REGION={region}\",\n        f\"LOG_STREAM={instance_id}\",\n        f\"BACKEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-backend:{back_tag}\",\n        f\"FRONTEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-frontend:{front_tag}\",\n        \"\",\n    ]\n)\nbackend_env = \"\\n\".join(\n    [\n        f\"DB_HOST={secret['host']}\",\n        f\"DB_PORT={secret.get('port', 5432)}\",\n        f\"DB_USER={username}\",\n        f\"DB_PASSWORD={secret['password']}\",\n        f\"DB_NAME={database}\",\n        f\"APP_VERSION={back_tag}\",\n        f\"GIT_SHA={back_tag}\",\n        \"\",\n    ]\n)\nwith open(\"/opt/taskboard/.env\", \"w\", encoding=\"utf-8\") as handle:\n    handle.write(project_env)\nwith open(\"/opt/taskboard/backend.env\", \"w\", encoding=\"utf-8\") as handle:\n    handle.write(backend_env)\nPY\nrm -f /opt/taskboard/db.json\nchmod 600 /opt/taskboard/.env /opt/taskboard/backend.env\n\ncat > /opt/taskboard/compose.yaml <<'EOF'\nname: taskboard\n\nservices:\n  backend:\n    image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}\n    restart: unless-stopped\n    env_file:\n      - path: ./backend.env\n        format: raw\n    environment:\n      PORT: \"3000\"\n      DB_SSL: \"true\"\n    ports:\n      - \"3000:3000\"\n    logging:\n      driver: awslogs\n      options:\n        awslogs-region: ${AWS_REGION:?set AWS_REGION}\n        awslogs-group: /taskboard/backend\n        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}\n        awslogs-create-group: \"true\"\n    healthcheck:\n      test:\n        [\n          \"CMD\",\n          \"node\",\n          \"-e\",\n          \"fetch('http://127.0.0.1:3000/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\",\n        ]\n      interval: 15s\n      timeout: 5s\n      retries: 8\n      start_period: 20s\n\n  frontend:\n    image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE}\n    restart: unless-stopped\n    depends_on:\n      backend:\n        condition: service_healthy\n    ports:\n      - \"8080:8080\"\n    logging:\n      driver: awslogs\n      options:\n        awslogs-region: ${AWS_REGION:?set AWS_REGION}\n        awslogs-group: /taskboard/frontend\n        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}\n        awslogs-create-group: \"true\"\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"-O\", \"-\", \"http://127.0.0.1:8080/health\"]\n      interval: 15s\n      timeout: 5s\n      retries: 5\n      start_period: 5s\nEOF\n\nmkdir -p /opt/aws/amazon-cloudwatch-agent/etc\ncat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'EOF'\n{\n  \"metrics\": {\n    \"append_dimensions\": {\n      \"AutoScalingGroupName\": \"${aws:AutoScalingGroupName}\",\n      \"InstanceId\": \"${aws:InstanceId}\"\n    },\n    \"metrics_collected\": {\n      \"mem\": {\n        \"measurement\": [\"mem_used_percent\"],\n        \"metrics_collection_interval\": 60\n      }\n    }\n  }\n}\nEOF\n\n/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \\\n  -a fetch-config -m ec2 -s \\\n  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json\n\ncd /opt/taskboard\nattempt=1\nuntil docker compose --env-file /opt/taskboard/.env -f /opt/taskboard/compose.yaml up -d; do\n  if (( attempt >= 5 )); then\n    echo \"docker compose failed\" >&2\n    exit 1\n  fi\n  attempt=$((attempt + 1))\n  sleep 15\ndone\n\necho \"Taskboard bootstrap finished\"\n"
+          }
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Staging template for current production Compose bootstrap. Hosts remain inactive without approved release and egress.",
+          "must": ["Private EC2, IMDSv2, SSM and encrypted root disk."]
+        }
+      }
+    },
+    "FrontendTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "Name": "taskboard-frontend",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 8080,
+        "Protocol": "HTTP",
+        "TargetType": "instance",
+        "HealthCheckPath": "/health",
+        "HealthCheckIntervalSeconds": 15,
+        "HealthCheckTimeoutSeconds": 5,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 2,
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-frontend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Prepare per-service health checks without provisioning a load balancer.",
+          "must": []
+        }
+      }
+    },
+    "BackendTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "Name": "taskboard-backend",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Port": 3000,
+        "Protocol": "HTTP",
+        "TargetType": "instance",
+        "HealthCheckPath": "/ready",
+        "HealthCheckIntervalSeconds": 15,
+        "HealthCheckTimeoutSeconds": 5,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 2,
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "taskboard-backend"
+          },
+          {
+            "Key": "Project",
+            "Value": "TaskBoard"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Prepare per-service health checks without provisioning a load balancer.",
+          "must": []
+        }
+      }
+    },
+    "StagedAsg": {
+      "Type": "AWS::AutoScaling::AutoScalingGroup",
+      "Properties": {
+        "AutoScalingGroupName": "taskboard-asg",
+        "MinSize": "0",
+        "MaxSize": "0",
+        "DesiredCapacity": "0",
+        "VPCZoneIdentifier": [
+          {
+            "Ref": "AppA"
+          },
+          {
+            "Ref": "AppB"
+          }
+        ],
+        "LaunchTemplate": {
+          "LaunchTemplateId": {
+            "Ref": "LaunchTemplate"
+          },
+          "Version": {
+            "Fn::GetAtt": ["LaunchTemplate", "LatestVersionNumber"]
+          }
+        },
+        "HealthCheckType": "EC2",
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "TaskBoard",
+            "PropagateAtLaunch": true
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Zero-capacity ASG until approved scanned images, NAT, database and ALB are ready.",
+          "must": [
+            "Keep min, desired and max at zero; later configure target groups, ELB checks and target tracking."
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "VpcId": {
+      "Value": {
+        "Ref": "Vpc"
+      }
+    },
+    "PublicASubnet": {
+      "Value": {
+        "Ref": "PublicA"
+      }
+    },
+    "PublicBSubnet": {
+      "Value": {
+        "Ref": "PublicB"
+      }
+    },
+    "AppASubnet": {
+      "Value": {
+        "Ref": "AppA"
+      }
+    },
+    "AppBSubnet": {
+      "Value": {
+        "Ref": "AppB"
+      }
+    },
+    "DbASubnet": {
+      "Value": {
+        "Ref": "DbA"
+      }
+    },
+    "DbBSubnet": {
+      "Value": {
+        "Ref": "DbB"
+      }
+    },
+    "LaunchTemplateId": {
+      "Value": {
+        "Ref": "LaunchTemplate"
+      }
+    },
+    "AppAsgName": {
+      "Value": {
+        "Ref": "StagedAsg"
+      }
+    },
+    "PublishRoleArn": {
+      "Value": {
+        "Fn::GetAtt": ["ImagePublishingRole", "Arn"]
+      }
+    },
+    "DeployRoleArn": {
+      "Value": {
+        "Fn::GetAtt": ["DeploymentRole", "Arn"]
+      }
+    },
+    "RuntimeRoleArn": {
+      "Value": {
+        "Fn::GetAtt": ["Ec2Role", "Arn"]
+      }
+    },
+    "BackendRepositoryUri": {
+      "Value": {
+        "Fn::GetAtt": ["BackendRepository", "RepositoryUri"]
+      }
+    },
+    "FrontendRepositoryUri": {
+      "Value": {
+        "Fn::GetAtt": ["FrontendRepository", "RepositoryUri"]
+      }
+    },
+    "FrontendTargetGroupArn": {
+      "Value": {
+        "Ref": "FrontendTargetGroup"
+      }
+    },
+    "BackendTargetGroupArn": {
+      "Value": {
+        "Ref": "BackendTargetGroup"
+      }
+    }
+  }
+}

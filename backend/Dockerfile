@@ -16,8 +16,8 @@ ENV NODE_ENV=production \
 # The published Node image lags Alpine's security fixes, and the runtime
 # does not need the npm CLI that ships beside node.
 RUN apk add --no-cache \
-      libcrypto3=3.5.9-r0 \
-      libssl3=3.5.9-r0 \
+      libcrypto3=3.5.9-r2 \
+      libssl3=3.5.9-r2 \
       musl=1.2.5-r13 \
       musl-utils=1.2.5-r13 \
       zlib=1.4-r0 \

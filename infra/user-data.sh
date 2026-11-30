@@ -1,159 +1,88 @@
 #!/bin/bash
-# Launch-template user data. Paste this whole file into the template.
-# Line endings must be LF. The script installs Docker, reads the image tag
-# and the database secret, then starts the same compose file as
-# infra/docker-compose.prod.yml.
+# The runtime template renderer inserts infra/docker-compose.prod.yml here.
 set -euo pipefail
+umask 077
 exec > >(tee /var/log/taskboard-bootstrap.log | logger -t taskboard) 2>&1
-echo "Taskboard bootstrap started"
 
-dnf install -y docker python3 amazon-cloudwatch-agent
-systemctl enable --now docker
-mkdir -p /usr/libexec/docker/cli-plugins
-curl -fsSL -o /usr/libexec/docker/cli-plugins/docker-compose \
-  https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
-chmod 0755 /usr/libexec/docker/cli-plugins/docker-compose
-
-token="$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" \
-  -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")"
-region="$(curl -fsS -H "X-aws-ec2-metadata-token: ${token}" \
-  http://169.254.169.254/latest/meta-data/placement/region)"
-instance_id="$(curl -fsS -H "X-aws-ec2-metadata-token: ${token}" \
-  http://169.254.169.254/latest/meta-data/instance-id)"
-account="$(aws sts get-caller-identity --query Account --output text)"
-
-aws ecr get-login-password --region "$region" \
-  | docker login --username AWS --password-stdin "${account}.dkr.ecr.${region}.amazonaws.com"
-
-back_tag="$(aws ssm get-parameter --region "$region" \
-  --name /taskboard/backend/image-tag --query Parameter.Value --output text)"
-front_tag="$(aws ssm get-parameter --region "$region" \
-  --name /taskboard/frontend/image-tag --query Parameter.Value --output text)"
-
-mkdir -p /opt/taskboard
-chmod 700 /opt/taskboard
-aws secretsmanager get-secret-value --region "$region" --secret-id taskboard/db \
-  --query SecretString --output text > /opt/taskboard/db.json
-chmod 600 /opt/taskboard/db.json
-
-python3 - "$region" "$account" "$back_tag" "$front_tag" "$instance_id" <<'PY'
-import json
-import sys
-
-region, account, back_tag, front_tag, instance_id = sys.argv[1:]
-secret = json.load(open("/opt/taskboard/db.json", encoding="utf-8"))
-username = secret.get("username") or secret["user"]
-database = secret.get("dbname") or secret.get("database") or "taskboard"
-env = "\n".join(
-    [
-        f"AWS_REGION={region}",
-        f"LOG_STREAM={instance_id}",
-        f"BACKEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-backend:{back_tag}",
-        f"FRONTEND_IMAGE={account}.dkr.ecr.{region}.amazonaws.com/taskboard-frontend:{front_tag}",
-        f"DB_HOST={secret['host']}",
-        f"DB_PORT={secret.get('port', 5432)}",
-        f"DB_USER={username}",
-        f"DB_PASSWORD={secret['password']}",
-        f"DB_NAME={database}",
-        f"APP_VERSION={back_tag}",
-        f"GIT_SHA={back_tag}",
-        "",
-    ]
-)
-with open("/opt/taskboard/.env", "w", encoding="utf-8") as handle:
-    handle.write(env)
-PY
-rm -f /opt/taskboard/db.json
-chmod 600 /opt/taskboard/.env
-
-cat > /opt/taskboard/compose.yaml <<'EOF'
-name: taskboard
-
-services:
-  backend:
-    image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      PORT: "3000"
-      DB_SSL: "true"
-    ports:
-      - "3000:3000"
-    logging:
-      driver: awslogs
-      options:
-        awslogs-region: ${AWS_REGION:?set AWS_REGION}
-        awslogs-group: /taskboard/backend
-        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
-        awslogs-create-group: "true"
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 15s
-      timeout: 5s
-      retries: 8
-      start_period: 20s
-
-  frontend:
-    image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE}
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
-    ports:
-      - "8080:8080"
-    logging:
-      driver: awslogs
-      options:
-        awslogs-region: ${AWS_REGION:?set AWS_REGION}
-        awslogs-group: /taskboard/frontend
-        awslogs-stream: ${LOG_STREAM:?set LOG_STREAM}
-        awslogs-create-group: "true"
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
-EOF
-
-mkdir -p /opt/aws/amazon-cloudwatch-agent/etc
-cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'EOF'
-{
-  "metrics": {
-    "append_dimensions": {
-      "AutoScalingGroupName": "${aws:AutoScalingGroupName}",
-      "InstanceId": "${aws:InstanceId}"
-    },
-    "metrics_collected": {
-      "mem": {
-        "measurement": ["mem_used_percent"],
-        "metrics_collection_interval": 60
-      }
-    }
-  }
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@"; then return 0; fi
+    if (( attempt < 5 )); then sleep 10; fi
+  done
+  return 1
 }
-EOF
 
-/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
-  -a fetch-config -m ec2 -s \
-  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+retry dnf install -y docker python3
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent
+mkdir -p /usr/libexec/docker/cli-plugins /opt/taskboard
+chmod 700 /opt/taskboard
+compose=/usr/libexec/docker/cli-plugins/docker-compose
+retry curl -fsSL --max-time 60 -o "$compose" \
+  https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+printf '%s  %s\n' ed1917fb54db184192ea9d0717bcd59e3662ea79db48bff36d3475516c480a6b "$compose" | sha256sum --check --status
+chmod 0755 "$compose"
+
+metadata=http://169.254.169.254/latest
+token="$(curl -fsS -X PUT "$metadata/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')"
+read_metadata() {
+  curl -fsS -H "X-aws-ec2-metadata-token: $token" "$metadata/meta-data/$1"
+}
+region="$(read_metadata placement/region)"
+instance_id="$(read_metadata instance-id)"
+export AWS_DEFAULT_REGION="$region"
+account="$(retry aws sts get-caller-identity --query Account --output text)"
+registry="$account.dkr.ecr.$region.amazonaws.com"
 
 cd /opt/taskboard
-attempt=1
-until docker compose --env-file /opt/taskboard/.env -f /opt/taskboard/compose.yaml up -d; do
-  if (( attempt >= 5 )); then
-    echo "docker compose failed" >&2
-    exit 1
-  fi
-  attempt=$((attempt + 1))
-  sleep 15
-done
+release="$(retry aws ssm get-parameter --name /taskboard/backend/image-tag --query Parameter.Value --output text)"
+retry aws secretsmanager get-secret-value --secret-id taskboard/db --query SecretString --output text > db.json
+trap 'rm -f db.json; docker logout "$registry" >/dev/null 2>&1 || true' EXIT
 
-echo "Taskboard bootstrap finished"
+python3 - "$region" "$registry" "$instance_id" "$release" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+region, registry, instance_id, encoded_release = sys.argv[1:]
+release = json.loads(encoded_release)
+for service in ("backend", "frontend"):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", release[service]):
+        raise ValueError("Invalid release digest")
+
+secret = json.loads(pathlib.Path("db.json").read_text(encoding="utf-8"))
+project = {
+    "AWS_REGION": region,
+    "LOG_STREAM": instance_id,
+    **{f"{service.upper()}_IMAGE": f"{registry}/taskboard-{service}@{release[service]}"
+       for service in ("backend", "frontend")},
+}
+backend = {
+    "DB_HOST": secret["host"],
+    "DB_PORT": secret["port"],
+    "DB_USER": secret["username"],
+    "DB_PASSWORD": secret["password"],
+    "DB_NAME": secret.get("dbname") or "taskboard",
+    "APP_VERSION": release["tag"],
+}
+
+for filename, values in ((".env", project), ("backend.env", backend)):
+    if any("\r" in str(value) or "\n" in str(value) for value in values.values()):
+        raise ValueError("Unexpected line break in runtime configuration")
+    pathlib.Path(filename).write_text(
+        "".join(f"{key}={value}\n" for key, value in values.items()),
+        encoding="utf-8",
+    )
+PY
+rm -f db.json
+
+cat > compose.yaml <<'COMPOSE'
+__TASKBOARD_COMPOSE__
+COMPOSE
+
+retry aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+retry docker compose pull
+docker compose up --detach --wait --wait-timeout 240
+echo "TaskBoard bootstrap finished."

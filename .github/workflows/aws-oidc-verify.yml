@@ -1,0 +1,52 @@
+name: Verify AWS OIDC
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify ${{ matrix.role }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: taskboard-github-publish
+            role_arn_variable: AWS_IMAGE_PUBLISH_ROLE_ARN
+          - role: taskboard-github-deploy
+            role_arn_variable: AWS_DEPLOY_ROLE_ARN
+    steps:
+      - name: Check required repository variables
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+          ROLE_ARN: ${{ vars[matrix.role_arn_variable] }}
+        run: |
+          set -euo pipefail
+          [[ "$AWS_REGION" == ap-southeast-2 ]]
+          [[ "$EXPECTED_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ -n "$ROLE_ARN" ]]
+
+      - name: Assume role with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars[matrix.role_arn_variable] }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: oidc-check-${{ github.run_id }}
+          role-duration-seconds: 900
+
+      - name: Verify AWS caller
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+          EXPECTED_ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          caller="$(aws sts get-caller-identity --query Arn --output text)"
+          [[ "$caller" == "arn:aws:sts::$EXPECTED_ACCOUNT:assumed-role/$EXPECTED_ROLE/"* ]]
+          printf 'Verified GitHub OIDC role %s.\n' "$EXPECTED_ROLE"

@@ -1,129 +1,106 @@
 name: CD
 
 on:
-  # Keep deployment manual while hosted CI is being verified.
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      images-id:
+        required: true
+        type: string
 
-permissions:
-  id-token: write
-  contents: read
-
-concurrency:
-  group: cd-main
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
   push-image:
     name: 11 Push image
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: taskboard-publish-${{ github.sha }}
+      cancel-in-progress: false
     outputs:
-      image_tag: ${{ steps.meta.outputs.image_tag }}
+      backend: ${{ steps.publish.outputs.backend }}
+      frontend: ${{ steps.publish.outputs.frontend }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
-
-      - name: Require AWS settings
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.images-id }}
+          path: image-export
+      - name: Prepare and verify scanned archives
         run: |
-          test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
-          test -n "$AWS_ACCOUNT_ID" || { echo "Set repository variable AWS_ACCOUNT_ID"; exit 1; }
-          test -n "$AWS_DEPLOY_ROLE_ARN" || { echo "Set repository variable AWS_DEPLOY_ROLE_ARN"; exit 1; }
-
-      - uses: aws-actions/configure-aws-credentials@v4
+          (cd image-export && sha256sum --check --strict SHA256SUMS)
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: taskboard-deploy
-
-      - uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Image tags
-        id: meta
+          role-to-assume: ${{ vars.AWS_IMAGE_PUBLISH_ROLE_ARN }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: publish-${{ github.run_id }}
+      - name: Publish and verify immutable digests
+        id: publish
         env:
-          COMMIT_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+          ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
+          BACKEND_REPO: ${{ vars.BACKEND_REPO }}
+          FRONTEND_REPO: ${{ vars.FRONTEND_REPO }}
+        run: bash scripts/publish-images.sh image-export
+      - name: Record published release
+        env:
+          BACKEND_DIGEST: ${{ steps.publish.outputs.backend }}
+          FRONTEND_DIGEST: ${{ steps.publish.outputs.frontend }}
         run: |
           version="$(node -p "require('./backend/package.json').version")"
-          echo "image_tag=sha-${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "version_tag=v${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
-          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
-          COMMIT_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
-          push_repo() {
-            local name="$1"
-            local dockerfile="$2"
-            local context="$3"
-            local sha_ref="${registry}/${name}:${IMAGE_TAG}"
-            local ver_ref="${registry}/${name}:${VERSION_TAG}"
-            docker build -f "$dockerfile" \
-              --build-arg "GIT_SHA=${COMMIT_SHA}" \
-              --build-arg "APP_VERSION=${VERSION_TAG}" \
-              -t "$sha_ref" -t "$ver_ref" "$context"
-            docker push "$sha_ref"
-            if aws ecr describe-images --region "$AWS_REGION" \
-              --repository-name "$name" --image-ids "imageTag=${VERSION_TAG}" >/dev/null 2>&1; then
-              echo "Tag ${VERSION_TAG} already exists on ${name}; immutability keeps the original."
-            else
-              docker push "$ver_ref"
-            fi
-          }
-          push_repo taskboard-backend backend/Dockerfile backend
-          push_repo taskboard-frontend frontend/Dockerfile frontend
+          jq -n --arg commit "$GITHUB_SHA" --arg semantic "v$version-ci.g$GITHUB_SHA" \
+            --arg backend "$BACKEND_DIGEST" --arg frontend "$FRONTEND_DIGEST" \
+            '{commit:$commit,semantic:$semantic,backend:$backend,frontend:$frontend}' > published.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-${{ github.sha }}-${{ github.run_attempt }}
+          path: published.json
+          if-no-files-found: error
+          retention-days: 90
 
   rolling-deploy:
     name: 12 Rolling deploy
     needs: push-image
     runs-on: ubuntu-latest
+    timeout-minutes: 65
+    concurrency:
+      group: taskboard-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
-
-      - uses: aws-actions/configure-aws-credentials@v4
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: taskboard-deploy
-
-      - name: Store tag and refresh instances
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: deploy-${{ github.run_id }}
+          role-duration-seconds: 3600
+      - name: Check main and deploy the published release
         env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          IMAGE_TAG: ${{ needs.push-image.outputs.image_tag }}
+          GH_TOKEN: ${{ github.token }}
           ASG_NAME: ${{ vars.ASG_NAME }}
-        run: ./scripts/deploy.sh
-
-      - name: Smoke test
-        id: smoke
-        if: ${{ vars.ALB_URL != '' }}
-        env:
-          SMOKE_RETRIES: "10"
-        run: ./scripts/smoke-test.sh "${{ vars.ALB_URL }}"
-
-      - name: Roll back after a failed smoke test
-        if: ${{ failure() && vars.ALB_URL != '' }}
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          ASG_NAME: ${{ vars.ASG_NAME }}
-        run: ./scripts/rollback.sh
-
-      - name: Fail the pipeline after rollback
-        if: ${{ failure() && vars.ALB_URL != '' }}
+          RUNTIME_ENABLED: ${{ vars.RUNTIME_ENABLED }}
+          ALB_URL: ${{ vars.ALB_URL }}
+          BACKEND_REPO: ${{ vars.BACKEND_REPO }}
+          FRONTEND_REPO: ${{ vars.FRONTEND_REPO }}
+          EXPECTED_BACKEND: ${{ needs.push-image.outputs.backend }}
+          EXPECTED_FRONTEND: ${{ needs.push-image.outputs.frontend }}
         run: |
-          echo "Smoke test failed. The previous image tag was restored."
-          exit 1
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded release $GITHUB_SHA"
+            exit 0
+          fi
+          bash scripts/deploy.sh "sha-$GITHUB_SHA"

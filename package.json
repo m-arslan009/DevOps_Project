@@ -15,5 +15,10 @@
     "eslint-config-prettier": "^10.1.5",
     "globals": "^16.2.0",
     "prettier": "^3.5.3"
+  },
+  "overrides": {
+    "ajv": {
+      "uri-js": "npm:fast-uri@^4.2.4"
+    }
   }
 }
