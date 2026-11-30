@@ -197,7 +197,7 @@ This role pushes images and rolls the fleet. Only `main` may assume it.
 
 1. **IAM ? Roles ? Create role**.
 2. Trusted entity: **Custom trust policy**.
-3. Open `infra/iam/github-oidc-trust-deploy.json`. Replace `ACCOUNT_ID`, `GITHUB_OWNER`, and `GITHUB_REPO`. Paste the result as the trust policy.
+3. Open `infra/iam/github-oidc-trust-deploy.json`. Replace `ACCOUNT_ID` and `REPOSITORY_OIDC_SUBJECT` with the exact subject issued to the protected main branch. For an immutable subject use the owner and repository IDs from GitHub Actions OIDC settings.
 4. Skip attaching a managed policy. Click through to the name.
 5. Role name: `taskboard-github-deploy`.
 6. Create the role. Open it. **Add permissions ? Create inline policy ? JSON**. Paste `infra/iam/deploy-policy.json` with `ACCOUNT_ID` and `REGION` (`us-east-1`) replaced. Name the policy `taskboard-deploy`.
