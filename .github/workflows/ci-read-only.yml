@@ -20,7 +20,7 @@ jobs:
           test -n "$AWS_REGION" || { echo "Set repository variable AWS_REGION"; exit 1; }
           test -n "$AWS_CI_ROLE_ARN" || { echo "Set repository variable AWS_CI_ROLE_ARN"; exit 1; }
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
