@@ -117,6 +117,15 @@ smoke() {
   jq -e --arg expected "$expected" '.version == $expected' <<< "$body" >/dev/null
 }
 
+if [[ "${ROLLBACK_DRILL:-}" == true ]]; then
+  if [[ -z "$previous" || "$current" != "$previous" ]] ||
+    ! jq -e --arg backend "$backend" --arg frontend "$frontend" \
+      '.backend != $backend or .frontend != $frontend' <<< "$previous" >/dev/null; then
+    echo "The rollback drill requires a verified baseline and a different published image pair." >&2
+    exit 2
+  fi
+fi
+
 case "$(refresh_status)" in
   Pending|InProgress|Cancelling|RollbackInProgress|Baking)
     echo "An ASG refresh is already active. Wait for it before retrying." >&2
@@ -138,8 +147,16 @@ if [[ "$current" == "$release" && "$previous" == "$release" ]] && smoke "$tag"; 
   exit 0
 fi
 
+verify_candidate() {
+  smoke "$tag" || return 1
+  if [[ "${ROLLBACK_DRILL:-}" == true ]]; then
+    echo "Controlled smoke-check failure after successful candidate health checks." >&2
+    return 1
+  fi
+}
+
 put_release "$desired" "$release"
-if refresh && smoke "$tag" && put_release "$verified" "$release"; then
+if refresh && verify_candidate && put_release "$verified" "$release"; then
   echo "Verified deployment of $tag."
   exit 0
 fi

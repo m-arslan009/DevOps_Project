@@ -913,7 +913,7 @@
               "Condition": {
                 "StringEquals": {
                   "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009/DevOps_Project:ref:refs/heads/main"
+                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009@95533812/DevOps_Project@1476345428:ref:refs/heads/main"
                 }
               }
             }
@@ -993,7 +993,7 @@
               "Condition": {
                 "StringEquals": {
                   "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009/DevOps_Project:ref:refs/heads/main"
+                  "token.actions.githubusercontent.com:sub": "repo:m-arslan009@95533812/DevOps_Project@1476345428:ref:refs/heads/main"
                 }
               }
             }

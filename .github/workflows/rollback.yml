@@ -7,6 +7,10 @@ on:
         description: Verified ECR SHA or semantic version tag
         required: true
         type: string
+      verify_automatic_restore:
+        description: Reject the candidate after its health checks to exercise automatic restoration
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -42,5 +46,6 @@ jobs:
           BACKEND_REPO: ${{ vars.BACKEND_REPO }}
           FRONTEND_REPO: ${{ vars.FRONTEND_REPO }}
           REQUESTED_TAG: ${{ inputs.image_tag }}
+          ROLLBACK_DRILL: ${{ inputs.verify_automatic_restore }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/rollback.sh "$REQUESTED_TAG"
