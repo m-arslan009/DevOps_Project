@@ -93,7 +93,7 @@ The `taskboard-app` launch template uses Amazon Linux 2023, `t3.micro`, 20 GiB e
 
 Locally, Compose puts the three containers on one network. The browser talks to the frontend. The frontend resolves `backend` through Docker DNS and proxies `/api/`. The backend resolves `db`. On AWS those containers still share a Compose network on each instance, and the load balancer reaches the published ports. The database host is the RDS endpoint from Secrets Manager, over TLS, with Amazon's public CA bundle in the image.
 
-Services are built separately: `docker build -f backend/Dockerfile backend` and `docker build -f frontend/Dockerfile frontend`. Each has a health check. The backend image is multi-stage, pinned to `node:24.16.0-alpine3.22`, and runs as `node`. The frontend image is pinned to `alpine:3.22.8` with nginx `1.28.3-r9` and runs as `nginx`.
+Services are built separately with `docker build -f backend/Dockerfile backend` and `docker build -f frontend/Dockerfile frontend`. Each has a health check. The backend image is multi-stage, pinned to `node:24.16.0-alpine3.22`, and runs as `node`. The frontend image is pinned to `alpine:3.22.8`, installs the version of nginx pinned in its Dockerfile, and runs as `nginx`.
 
 ## IAM and secrets
 

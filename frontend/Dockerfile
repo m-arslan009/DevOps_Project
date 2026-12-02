@@ -7,9 +7,9 @@ RUN test -s index.html && test -s styles.css && test -s app.js
 FROM alpine:3.22.8 AS runtime
 
 RUN apk add --no-cache \
-      libcrypto3=3.5.9-r2 \
-      libssl3=3.5.9-r2 \
-      nginx=1.28.3-r10 \
+      libcrypto3=3.5.10-r0 \
+      libssl3=3.5.10-r0 \
+      nginx=1.28.3-r11 \
     && mkdir -p \
       /tmp/client_temp \
       /tmp/proxy_temp \
