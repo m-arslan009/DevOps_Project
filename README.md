@@ -10,14 +10,13 @@ A two-service task list used to practice a DevSecOps pipeline. The app is small 
 browser ? frontend :8080 ? /api/* ? backend :3000 ? Postgres
 ```
 
-On AWS the load balancer does that split. `/` goes to the frontend target group and `/api/*` goes to the backend target group. The diagram is [`docs/architecture.svg`](docs/architecture.svg). The required 12-stage pipeline is [`docs/pipeline.png`](docs/pipeline.png).
+On AWS the load balancer does that split. `/` goes to the frontend target group and `/api` and `/api/*` go to the backend target group. The diagram is [`docs/architecture.svg`](docs/architecture.svg). The required 12-stage pipeline is [`docs/pipeline.png`](docs/pipeline.png). [Live TaskBoard](http://taskbo-Publi-oYMn3dqomT4r-1297122177.ap-southeast-2.elb.amazonaws.com)
 
 ## Run it locally
 
 Install Docker and Node.js 22 or newer.
 
 ```powershell
-cd project\taskboard
 copy .env.example .env
 ```
 
@@ -76,15 +75,15 @@ Every member commits, opens a pull request, or reviews one. Do not share a GitHu
 
 ## Network
 
-| Name | CIDR | Zone | Who lives here |
-| --- | --- | --- | --- |
-| `taskboard-vpc` | `10.0.0.0/16` | � | The whole stack |
-| `taskboard-public-a` | `10.0.1.0/24` | `us-east-1a` | Load balancer subnet, NAT gateway |
-| `taskboard-public-b` | `10.0.2.0/24` | `us-east-1b` | Load balancer subnet |
-| `taskboard-private-a` | `10.0.11.0/24` | `us-east-1a` | Instances and RDS |
-| `taskboard-private-b` | `10.0.12.0/24` | `us-east-1b` | Instances and RDS |
+The Sydney VPC uses `10.0.0.0/16`. Each subnet has a distinct route table or tier-specific association.
 
-Public route table sends `0.0.0.0/0` to the internet gateway. Private route table sends `0.0.0.0/0` to one NAT gateway in `us-east-1a`. One NAT keeps the bill down. The private zone that does not host the NAT still has a route, so a failure of zone A would also remove that egress path. The report should say that.
+| Tier | `ap-southeast-2a` | `ap-southeast-2b` | Routing |
+| --- | --- | --- | --- |
+| Public ALB | `10.0.1.0/24` | `10.0.2.0/24` | Default route to the internet gateway. A `t4g.micro` NAT instance in A provides private application HTTPS egress. |
+| Private app | `10.0.11.0/24` | `10.0.12.0/24` | Default route to the NAT instance and an S3 gateway endpoint route. |
+| Isolated database | `10.0.21.0/24` | `10.0.22.0/24` | VPC local routing. The subnet group spans both zones and hosts one encrypted Single-AZ PostgreSQL writer. |
+
+The `taskboard-app` launch template uses Amazon Linux 2023, `t3.micro`, 20 GiB encrypted gp3, required IMDSv2, and no public IPv4 or SSH. The ASG spans both private app subnets, runs at two hosts, allows up to four, and tracks average CPU at 45%. ELB health checks use frontend `/health` and database-backed API `/ready`. The single NAT host and Single-AZ RDS writer are separate availability limits.
 
 | Security group | Inbound | Why |
 | --- | --- | --- |
@@ -100,11 +99,20 @@ Services are built separately: `docker build -f backend/Dockerfile backend` and 
 
 | Role | Assumes it | Allowed to |
 | --- | --- | --- |
-| `taskboard-github-ci` | This repo, any ref | Read the two ECR repositories |
-| `taskboard-github-deploy` | This repo, `main` only | Push those images, write `/taskboard/*`, refresh `taskboard-asg` |
-| `taskboard-ec2` | The instances | Pull those images, read the image tag and `taskboard/db` |
+| `taskboard-github-publish` | Exact protected `main` OIDC subject | Publish and read metadata in the two immutable ECR repositories |
+| `taskboard-github-deploy` | Exact protected `main` OIDC subject | Read image metadata, write the release parameters, and refresh `taskboard-asg` |
+| `taskboard-ec2` | EC2 service | Pull the images, read release parameters and the `taskboard/db` secret, connect to SSM, and publish scoped logs and memory metrics |
 
 GitHub uses OIDC. There is no AWS access key in the repo or in Actions secrets. The database password is in Secrets Manager. Scanner rules are in [`SECURITY.md`](SECURITY.md).
+
+## Deploy from scratch and retire after grading
+
+1. Confirm the selected AWS Region in AWS Settings and review the Free plan, credits, and budget. Configure [GitHub and the scanners](docs/GITHUB-AND-SCANNERS.md) and the scoped OIDC roles.
+2. Create and verify the [Sydney foundation stack](docs/AWS-PHASE3-FOUNDATION.md) at zero app capacity. Keep `RUNTIME_ENABLED=false` while the first reviewed main run passes CI and publishes both immutable images.
+3. Follow the [runtime and first release runbook](docs/AWS-PHASE4.md#first-release-and-activation). Render `infra/render-runtime.mjs`, inspect the `prepared` change set, seed the verified ECR digests, and inspect and apply the `active` change set. Check the ALB, RDS, both target groups and SSM before enabling deployment and running the live smoke test.
+4. Verify the `TaskBoard-Phase5` CloudWatch dashboard, both `/taskboard/` application log groups with seven-day retention, and the two alarms on the confirmed `taskboard-phase5-alerts` SNS topic. The fleet uses an SSM State Manager association for the CloudWatch memory agent.
+
+Keep the live runtime until grading is complete. For approved retirement, follow the [teardown runbook](docs/AWS-PHASE4.md#rollouts-and-teardown). Disable deployment, drain the app fleet using reviewed CloudFormation change sets, and decide which RDS snapshots, ECR images, and log groups to retain. If retiring the whole project, remove the retained monitoring resources from Phase 5 and review any retained billable resources after stack deletion.
 
 ## Layout
 
