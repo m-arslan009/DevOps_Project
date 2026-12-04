@@ -1,10 +1,10 @@
-FROM alpine:3.22.8 AS assets
+FROM alpine:3.24.4 AS assets
 
 WORKDIR /site
 COPY index.html styles.css app.js ./
 RUN test -s index.html && test -s styles.css && test -s app.js
 
-FROM alpine:3.22.8 AS runtime
+FROM alpine:3.24.4 AS runtime
 
 RUN apk add --no-cache \
       libcrypto3=3.5.9-r2 \
