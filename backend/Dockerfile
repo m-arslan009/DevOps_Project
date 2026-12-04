@@ -1,10 +1,10 @@
-FROM node:24.16.0-alpine3.22 AS deps
+FROM node:26.3.0-alpine3.22 AS deps
 
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-FROM node:24.16.0-alpine3.22 AS runtime
+FROM node:26.3.0-alpine3.22 AS runtime
 
 ARG GIT_SHA=dev
 ARG APP_VERSION=0.0.0
